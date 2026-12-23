@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: clang ${{ matrix.clang }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        clang: [15, 18, 20]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install clang
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang-${{ matrix.clang }}
+      - name: Test
+        run: cargo test --locked --no-fail-fast
+        env:
+          HENG_CLANG: clang-${{ matrix.clang }}
+
+  package:
+    name: Package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+      - run: scripts/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: heng
+          path: |
+            out/heng-linux-x86_64.tar.gz
+            out/heng-lang.vsix
+          retention-days: 7
+
+  # The instructions in the README, on clean systems
+  distro:
+    name: ${{ matrix.image }}
+    needs: package
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:22.04
+            install: apt-get update -q && apt-get install -yq --no-install-recommends clang-15
+          - image: debian:12
+            install: apt-get update -q && apt-get install -yq --no-install-recommends clang-15
+          - image: debian:13
+            install: apt-get update -q && apt-get install -yq --no-install-recommends clang
+          - image: fedora:latest
+            install: dnf install -yq clang
+          - image: archlinux:latest
+            install: pacman -Syu --noconfirm clang
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: heng
+      - name: Install clang
+        run: ${{ matrix.install }}
+      - name: Unpack, run the examples and a test suite
+        run: |
+          tar -xzf heng-linux-x86_64.tar.gz
+          export PATH="$PWD/heng:$PATH"
+          for f in 01_hello 02_ownership 03_errors 04_shapes 06_threads 08_calc; do
+            echo "== $f"
+            heng run "heng/examples/$f.heng" < /dev/null
+          done
+          heng test heng/examples/todo
+          heng new hello
+          cd hello
+          heng run
+
+  oldest-rust:
+    name: Rust 1.80
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.80.0 --profile minimal
+      - run: cargo +1.80.0 check --locked --tests

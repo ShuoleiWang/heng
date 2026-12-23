@@ -1,0 +1,14 @@
+# 词法错误，每种一行
+fn numbers():
+    let a = 99999999999999999999999999999999  # error: E0004, E0302
+    let b = 5kg  # error: E0005
+fn escapes():
+    let a = "\q"  # error: E0006
+    let b = "\xZZ"  # error: E0006
+    let c = "\u{zz}"  # error: E0006
+fn formats(x: int):
+    let a = f"} {x}"  # error: E0008
+    let b = f"{}"  # error: E0008
+    let c = f"{x.join(\"、\")}"  # error: E0008
+fn strange():
+    let a = 1 $ 2  # error: E0003, E0100

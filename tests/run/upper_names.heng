@@ -1,0 +1,19 @@
+# 大写开头的名字也能当变量：let、for、闭包参数、列表推导
+const LIMIT = 3
+struct Pair:
+    a: int
+    b: int
+
+let N = 4
+let (A, b) = (1, 2)
+var Total = 0
+for I in 0..N: Total += I
+let Pair(X, y) = Pair(10, 20)
+let add = (P: int, Q: int) => P + Q
+let squares = [K * K for K in 0..N if K != 1]
+print(N, A, b, Total, X, y, add(X, y), squares)
+print([1, 2, 3].iter().map(V => V * N).collect(), LIMIT)
+match N:
+    case LIMIT: print("三")
+    case n if n == N: print("相等")
+    case _: print("其他")

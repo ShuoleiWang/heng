@@ -1,0 +1,20 @@
+# 断点和单步只落在真正执行的分支上
+fn name(n: int) -> str:
+    match n:
+        case 0: "零"
+        case 1: "一"
+        case _: "多"
+
+fn main():
+    let n = 1
+    if n > 5:
+        print("大")
+        print("很大")
+    if let Some(x) = [7].first():
+        print(f"有 {x}")
+    let s = name(n)
+    let t = if n == 1:
+        "真"
+    else:
+        "假"
+    print(s, t)

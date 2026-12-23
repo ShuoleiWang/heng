@@ -1,0 +1,74 @@
+main  debug/branches.heng:9
+    6 │         case _: "多"
+    7 │ 
+    8 │ fn main():
+→   9 │     let n = 1
+   10 │     if n > 5:
+   11 │         print("大")
+   12 │         print("很大")
+> s
+main  debug/branches.heng:10
+    9 │     let n = 1
+→  10 │     if n > 5:
+   11 │         print("大")
+> s
+main  debug/branches.heng:13
+   12 │         print("很大")
+→  13 │     if let Some(x) = [7].first():
+   14 │         print(f"有 {x}")
+> b 12
+断点 1：debug/branches.heng:12
+> b 6
+断点 2：debug/branches.heng:6
+> b 19
+断点 3：debug/branches.heng:19
+> b 14
+断点 4：debug/branches.heng:14
+> b 4
+断点 5：debug/branches.heng:4
+> b 5
+断点 6：debug/branches.heng:5
+> b 17
+断点 7：debug/branches.heng:17
+> c
+断点 4，main  debug/branches.heng:14
+   11 │         print("大")
+   12 │         print("很大")
+   13 │     if let Some(x) = [7].first():
+→  14 │         print(f"有 {x}")
+   15 │     let s = name(n)
+   16 │     let t = if n == 1:
+   17 │         "真"
+> p x
+7
+> c
+有 7
+断点 5，name  debug/branches.heng:4
+    1 │ # 断点和单步只落在真正执行的分支上
+    2 │ fn name(n: int) -> str:
+    3 │     match n:
+→   4 │         case 0: "零"
+    5 │         case 1: "一"
+    6 │         case _: "多"
+    7 │ 
+> finish
+断点 6，name  debug/branches.heng:5
+    4 │         case 0: "零"
+→   5 │         case 1: "一"
+    6 │         case _: "多"
+> c
+断点 7，main  debug/branches.heng:17
+   14 │         print(f"有 {x}")
+   15 │     let s = name(n)
+   16 │     let t = if n == 1:
+→  17 │         "真"
+   18 │     else:
+   19 │         "假"
+   20 │     print(s, t)
+> s
+main  debug/branches.heng:20
+   19 │         "假"
+→  20 │     print(s, t)
+> c
+一 真
+程序运行结束

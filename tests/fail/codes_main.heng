@@ -1,0 +1,2 @@
+# main 没有参数
+fn main(x: int): print(x)  # error: E0221

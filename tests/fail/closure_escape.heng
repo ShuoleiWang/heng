@@ -1,0 +1,5 @@
+fn make(n: int) -> fn(int) -> int:
+    let k = [n, n + 1]
+    x => x + k[0]  # error: E0404
+
+fn main(): print(make(3)(4))

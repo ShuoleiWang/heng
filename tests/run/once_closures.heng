@@ -1,0 +1,45 @@
+# 只运行一次的 `own` 闭包拥有它带走的值：可以交出去、修改，不管走哪条路都恰好释放一次
+import std.thread
+
+struct Noisy:
+    name: str
+impl Drop for Noisy:
+    fn drop(mut self): print("释放", self.name)
+fn eat(own n: Noisy): print("用掉", n.name)
+
+@thread
+fn never(own f: fn()): print("不运行", size(f))
+fn size(_f: fn()) -> str: "闭包"
+@thread
+fn background(own f: fn()) -> thread.Thread[()]: thread.spawn(f)
+
+fn main():
+    let a = Noisy("甲")
+    thread.spawn(own () => eat(a)).join()
+    let b = Noisy("乙")
+    never(own () => eat(b))
+    let (c, d) = (Noisy("丙"), Noisy("丁"))
+    let yes = 3
+    thread.spawn(own () =>
+        if yes > 5: eat(c)
+        drop(d)
+        print("结束")
+    ).join()
+    var xs = [3, 1, 2]
+    let ys = thread.spawn(own () =>
+        xs.push(4)
+        xs.sort()
+        xs
+    ).join()
+    let e = Noisy("戊")
+    let back = background(own () =>
+        var it = e
+        it.name.push_str("己")
+        eat(it)
+    )
+    back.join()
+    print(ys)
+    # 只看不用掉的也一样
+    let g = Noisy("庚")
+    thread.spawn(own () => print("看看", g.name)).join()
+    print("完")

@@ -1,0 +1,7 @@
+fn size(s: str) -> int: s.len()
+fn two(a: int, b: int) -> int: a + b
+fn main():
+    let xs = [1, 2]
+    print(xs.iter().map(size).collect())  # error: E0308
+    print(xs.iter().map(two).collect())  # error: E0308
+    print(xs.iter().map(xs).collect())  # error: E0308

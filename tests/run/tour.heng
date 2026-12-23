@@ -1,0 +1,83 @@
+## 一个点
+struct Point:
+    x: float
+    y: float = 0.0
+
+    fn length(self) -> float: (self.x * self.x + self.y ** 2).sqrt()
+
+enum Shape:
+    Circle(r: float)
+    Rect(w: float, h: float)
+    Empty
+
+trait Area(Show):
+    fn area(self) -> float
+    fn double(self) -> float: self.area() * 2.0
+
+impl Area for Shape:
+    fn area(self) -> float:
+        match self:
+            case Circle(r) if r > 0.0: 3.14 * r * r
+            case Rect(w, h=2.0) | Rect(h=2.0, w=w): w * 2.0
+            case Rect(w, h): w * h
+            case Circle(_) | Empty: 0.0
+
+fn count_words(text: str) -> Map[str, int]:
+    var counts: Map[str, int] = {}
+    for w in text.words():
+        counts.entry(w.copy(), 0) += 1
+    counts
+
+fn longest(a: str, b: str) -> ref(a, b) str: if a.len() >= b.len(): a else: b
+
+fn parse_all(xs: List[str]) -> List[int]!:
+    var out = []
+    for x in xs: out.push(int.parse(x)?)
+    out
+
+struct Node:
+    value: int
+    next: Box[Node]?
+
+fn sum_list(head: Node) -> int:
+    var cur = ref head
+    var total = 0
+    while true:
+        total += cur.value
+        match cur.next:
+            case Some(n): cur = ref n
+            case None: break
+    total
+
+fn main():
+    let words = ["apple", "pear", "你好"]
+    for i, w in words.enumerate(): print(i, w)
+    let sq = [x * x for x in 0..10 if x % 2 == 0]
+    let y = if sq.len() > 2: 1 else: 2
+    let lens = words.iter().map(w => w.len()).collect()
+    print(f"{y:>8.2f} {sq=} {lens} {words[-1][0..3]}")
+    words.iter().each(w => print(w))
+    let shapes: List[dyn Area] = [Shape.Circle(1.0) as dyn Area, Shape.Rect(2.0, 3.0) as dyn Area]
+    for s in shapes: print(s.area(), s)
+    let c = count_words("a b a")
+    print(c["a"], c.get("zz") ?? 0, "a" in c, c)
+    var (a, b) = (1, 2)
+    a, b = b, a
+    print(longest("abc", "de"), a, b)
+    match parse_all(["1", "x"]):
+        case Ok(v): print(v)
+        case Err(e): print("error:", e)
+    var people = [("bob", 30), ("al", 25)]
+    people.sort_by(p => p.1)
+    print(people, people.iter().map(p => p.0).max())
+    let f = own x => x + y
+    print(f(3), (0..5).rev().collect(), 7 // 2, -7 // 2, 7 / 2, 2 ** 10)
+    let n = Node(1, Some(Box(Node(2, None))))
+    print(sum_list(n), [1, 2.5], {1: "a"}, {1, 2})
+    let total = [1, 2, 3].iter().sum()
+    print(total + 1)
+    fn inner(x: int) -> int: x * 2
+    print(inner(4))
+
+test "adds":
+    assert 1 + 1 == 2, "math"

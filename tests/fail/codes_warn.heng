@@ -1,0 +1,19 @@
+# 警告。这个文件里有一处错误，只是为了让它“不能通过”
+fn precedence(a: int?): print(a ?? 1 + 2)  # warning: W0101
+fn never_changed():
+    var a = 1  # warning: W0202
+    print(a)
+fn unused_value(x: int):
+    x + 1  # warning: W0203
+    print(x)
+fn unreachable_case(o: int?) -> int:
+    match o:
+        case Some(_): 1
+        case None: 2
+        case _: 3  # warning: W0204
+fn unreachable_code():
+    return
+    print(2)  # warning: W0205
+fn no_value():
+    let a = print(1)  # warning: W0201, W0206
+fn stop() -> int: "a"  # error: E0308

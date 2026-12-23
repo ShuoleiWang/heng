@@ -1,0 +1,193 @@
+main  debug/values.heng:48
+   45 │     print(xs.len(), p.x)
+   46 │ 
+   47 │ fn main():
+→  48 │     let name = "衡\n\"引号\""
+   49 │     var xs = [3, 1, 2]
+   50 │     let m = {"a": 1, "b": 2}
+   51 │     let c = Color.Green
+> b 71
+断点 1：debug/values.heng:71
+> c
+断点 1，main  debug/values.heng:71
+   68 │     dq.push(1)
+   69 │     dq.push_front(0)
+   70 │     let f = (a: int) => a + xs.len()
+→  71 │     let empty: List[int] = []
+   72 │     print(name, small, half, f(1), first.name, bad.is_ok(), ok.is_ok())
+   73 │     xs.push(4)
+   74 │     print(area(Shape.Circle(p, 2.0), 3, "t".copy()))
+> locals
+  name = "衡\n\"引号\""
+  xs = [3, 1, 2]
+  m = {"a": 1, "b": 2}
+  c = Green
+  opt = Some(5)
+  none = None
+  p = Point(x=3.0, y=4.0)
+  t = (1, "two", 3.5, 'x')
+  node = Node(name="root", kids=[Node(name="kid", kids=[], next=None)], next=Some(Node(name="next", kids=[], next=None)))
+  bytes = [1, 255]
+  small = -3
+  half = 0.5
+  ok = Ok(2)
+  bad = Err(Error("太大：7"))
+  first = Node(name="kid", kids=[], next=None)
+  boxed = Point(x=1.5, y=-2.0)
+  shared = [1, 2]
+  set = {'a', 'b'}
+  r = 2..10
+  dq = [0, 1]
+  f = <main.<闭包 1>>
+> p opt
+Some(5)
+> p opt + 1
+`int?` 不是数字
+> p node.next.name
+"next"
+> p first.kids.len()
+0
+> p m["b"]
+2
+> p m["zzz"]
+没有这个键
+> p xs[7]
+下标 7 越界，长度是 3
+> p name.len()
+12
+> p p.x ** 2 + 0.5
+9.5
+> p 7 // -2
+-4
+> p not c == c
+false
+> p f(1)
+调试时不能调用函数
+> p "a" in m
+true
+> t t
+(int, str, float, char)
+> t xs
+List[int]
+> t xs[0]
+int
+> s
+main  debug/values.heng:72
+   71 │     let empty: List[int] = []
+→  72 │     print(name, small, half, f(1), first.name, bad.is_ok(), ok.is_ok())
+   73 │     xs.push(4)
+> p empty
+[]
+> n
+衡
+"引号" -3 0.5 4 kid false true
+main  debug/values.heng:73
+   72 │     print(name, small, half, f(1), first.name, bad.is_ok(), ok.is_ok())
+→  73 │     xs.push(4)
+   74 │     print(area(Shape.Circle(p, 2.0), 3, "t".copy()))
+> n
+main  debug/values.heng:74
+   73 │     xs.push(4)
+→  74 │     print(area(Shape.Circle(p, 2.0), 3, "t".copy()))
+   75 │     print(area(Shape.Path([p, p.scaled(3.0)]), 1, "u".copy()))
+> b Point.scaled
+断点 2：debug/values.heng:13
+> c
+Point(x=3.0, y=4.0) 12.56 t
+75.36
+断点 2，Point.scaled  debug/values.heng:13
+   10 │     x: float
+   11 │     y: float
+   12 │     fn scaled(self, k: float) -> Point:
+→  13 │         let nx = self.x * k
+   14 │         Point(nx, self.y * k)
+   15 │ 
+   16 │ enum Color: Red, Green, Blue
+> finish
+main  debug/values.heng:75
+   74 │     print(area(Shape.Circle(p, 2.0), 3, "t".copy()))
+→  75 │     print(area(Shape.Path([p, p.scaled(3.0)]), 1, "u".copy()))
+   76 │     edit(mut xs, mut p)
+> s
+area  debug/values.heng:24
+   23 │ fn area(s: Shape, scale: int, own tag: str) -> float:
+→  24 │     let k = scale * 2
+   25 │     match s:
+> d
+已删除全部断点
+> b edit
+断点 3：debug/values.heng:43
+> c
+24.0
+断点 3，edit  debug/values.heng:43
+   40 │     n * 2
+   41 │ 
+   42 │ fn edit(mut xs: List[int], mut p: Point):
+→  43 │     xs.push(9)
+   44 │     p.x += 1.0
+   45 │     print(xs.len(), p.x)
+   46 │ 
+> locals
+  xs = [3, 1, 2, 4]
+  p = Point(x=3.0, y=4.0)
+> n
+edit  debug/values.heng:44
+   43 │     xs.push(9)
+→  44 │     p.x += 1.0
+   45 │     print(xs.len(), p.x)
+> n
+edit  debug/values.heng:45
+   44 │     p.x += 1.0
+→  45 │     print(xs.len(), p.x)
+   46 │ 
+> p xs
+[3, 1, 2, 4, 9]
+> p p
+Point(x=4.0, y=4.0)
+> set p.x = 100
+p.x = 100.0
+> n
+5 100.0
+main  debug/values.heng:77
+   76 │     edit(mut xs, mut p)
+→  77 │     print(m, c, opt, none, t, bytes, boxed.x, shared.len(), set.len(), r, dq.len(), empty)
+> p p.x
+100.0
+> up
+已经是最外层
+> p p
+Point(x=100.0, y=4.0)
+> b 78
+`values.heng:78` 处没有代码
+> b 9999
+`values.heng:9999` 处没有代码
+> b nothing
+`nothing` 处没有代码
+> b
+请写行号、文件:行号 或函数名
+> bogus
+未知命令 `bogus`；输入 help 查看全部命令
+> frame 5
+没有第 5 帧
+> down
+已经是最内层
+> run
+重新运行
+main  debug/values.heng:48
+   45 │     print(xs.len(), p.x)
+   46 │ 
+   47 │ fn main():
+→  48 │     let name = "衡\n\"引号\""
+   49 │     var xs = [3, 1, 2]
+   50 │     let m = {"a": 1, "b": 2}
+   51 │     let c = Color.Green
+> until 74
+衡
+"引号" -3 0.5 4 kid false true
+main  debug/values.heng:74
+   73 │     xs.push(4)
+→  74 │     print(area(Shape.Circle(p, 2.0), 3, "t".copy()))
+   75 │     print(area(Shape.Path([p, p.scaled(3.0)]), 1, "u".copy()))
+> p xs.len()
+4
+> q

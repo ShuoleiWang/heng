@@ -1,0 +1,6 @@
+fn main():
+    var x = 9223372036854775807
+    let small = 200u8 +% 100
+    print(small, x +% 1)
+    x += 1
+    print(x)

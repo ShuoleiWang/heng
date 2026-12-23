@@ -1,0 +1,52 @@
+# 图：Dijkstra、拓扑排序、连通分量
+from std.collections import Heap, Deque
+
+struct Edge:
+    to: int
+    w: int
+struct Graph:
+    adj: List[List[Edge]]
+    fn new(n: int) -> Self: Self([[] for _ in 0..n])
+    fn add(mut self, a: int, b: int, w: int = 1): self.adj[a].push(Edge(b, w))
+    fn dist(self, from_: int) -> List[int?]:
+        var best: List[int?] = List.filled(self.adj.len(), None)
+        var heap: Heap[(int, int)] = Heap()
+        heap.push((0, from_))
+        while let Some((d, u)) = heap.pop():
+            if let Some(b) = best[u]: if b <= d: continue
+            best[u] = Some(d)
+            for e in self.adj[u]: if best[e.to].is_none(): heap.push((d + e.w, e.to))
+        best
+    fn topo(self) -> List[int]?:
+        var deg = List.filled(self.adj.len(), 0)
+        for es in self.adj: for e in es: deg[e.to] += 1
+        var ready: Deque[int] = Deque()
+        for i, d in deg.iter().enumerate(): if d == 0: ready.push(i)
+        var out: List[int] = []
+        while let Some(u) = ready.pop_front():
+            out.push(u)
+            for e in self.adj[u]:
+                deg[e.to] -= 1
+                if deg[e.to] == 0: ready.push(e.to)
+        if out.len() == self.adj.len(): Some(out) else: None
+    fn components(self) -> int:
+        var parent = (0..self.adj.len()).iter().collect()
+        fn find(mut p: List[int], x: int) -> int:
+            var r = x
+            while p[r] != r:
+                p[r] = p[p[r]]
+                r = p[r]
+            r
+        for u in 0..self.adj.len(): for e in self.adj[u]:
+            let (a, b) = (find(mut parent, u), find(mut parent, e.to))
+            if a != b: parent[a] = b
+        (0..self.adj.len()).iter().filter(i => parent[i] == i).count()
+fn main():
+    var g = Graph.new(6)
+    for a, b, w in [(0, 1, 7), (0, 2, 3), (2, 1, 1), (1, 3, 2), (2, 3, 8)]: g.add(a, b, w)
+    g.add(4, 5)
+    print(g.dist(0))
+    print(g.topo(), g.components())
+    g.add(3, 0)
+    print(g.topo())
+    print(g.dist(0).iter().enumerate().filter((_, d) => d.is_some()).map((i, d) => f"{i}:{d ?? -1}").join(" "))

@@ -1,0 +1,214 @@
+## Input and output: standard input, buffered readers and writers.
+##
+## Processing standard input line by line:
+##
+##     for line in io.lines(): print(line.upper())
+## zh: 输入与输出：标准输入、带缓冲的读取器和写入器。
+##
+## 逐行处理标准输入：
+##
+##     for line in io.lines(): print(line.upper())
+from std.core.panic import tr
+from std.core.intrinsics import list_view, move_mem
+from std.os import last_error
+from std.thread import Mutex
+
+extern fn rt_read(fd: i32, p: ptr[u8], n: int) -> int
+extern fn rt_unread(fd: i32) -> int
+extern fn rt_write(fd: i32, p: ptr[u8], n: int) -> int
+extern fn rt_flush()
+extern fn close(fd: i32) -> i32
+extern fn isatty(fd: i32) -> i32
+extern fn memchr(p: ptr[u8], c: i32, n: int) -> ptr[u8]
+
+# ---------------------------------------------------------------- 读取器
+
+## A buffered reader for a file, pipe, network connection or standard input
+## zh: 带缓冲的读取器，来自文件、管道、网络连接或标准输入
+@unique
+struct Reader:
+    _fd: i32
+    _owned: bool
+    _name: str
+    _buf: List[u8]
+    _at: int
+    _eof: bool
+
+    ## Takes over a file descriptor
+    ## zh: 接管一个文件描述符
+    fn from_fd(fd: int, own name: str, owned: bool = true) -> Self: Self(fd as i32, owned, name, [], 0, false)
+    ## Refills the buffer; false when there is no more data
+    ## zh: 补充缓冲区；没有更多数据时返回 false
+    fn _fill(mut self) -> bool!:
+        if self._eof: return Ok(false)
+        if self._at > 0:
+            # 剩下的挪到开头
+            let rest = self._buf.len() - self._at
+            unsafe: move_mem(self._buf._ptr, self._buf._ptr + self._at, rest)
+            self._buf._len = rest
+            self._at = 0
+        let have = self._buf.len()
+        self._buf.reserve(65536)
+        let n = unsafe: rt_read(self._fd, self._buf._ptr + have, self._buf._cap - have)
+        if n < 0:
+            let name = self._name
+            raise last_error(tr(f"cannot read `{name}`", f"无法读取 `{name}`"))
+        if n == 0: self._eof = true
+        self._buf._len = have + n
+        Ok(n > 0)
+    ## Whether there is nothing left; waits for new data when necessary
+    ## zh: 是否没有更多内容了；需要时会等待新的数据到来
+    fn at_end(mut self) -> bool!: Ok(self._at == self._buf.len() and not self._fill()?)
+    ## Reads a line without its line break; None at the end. An error when a line is longer than `limit` bytes: use it to limit memory when the source is not trusted
+    ## zh: 读一行，不含换行符；到末尾返回 None。一行超过 `limit` 个字节时出错：读取不可信的来源时用它限制内存
+    fn read_line(mut self, limit: int = int.max_value()) -> str?!:
+        var from = 0
+        while true:
+            let have = self._buf.len() - self._at
+            if have > from:
+                unsafe:
+                    let p = self._buf._ptr + self._at
+                    let e = memchr(p + from, 10, have - from)
+                    if not e.is_null():
+                        var n = (e as int) - (p as int)
+                        if n > limit: break
+                        self._at += n + 1
+                        if n > 0 and (p + (n - 1)).read() == 13: n -= 1
+                        return Ok(Some(str.from_utf8_lossy(list_view(p, n).copy())))
+            if have > limit: break
+            from = have
+            if not self._fill()?:
+                if have == 0: return Ok(None)
+                let s = str.from_utf8_lossy(self._buf[self._at..].copy())
+                self._at = self._buf.len()
+                return Ok(Some(s))
+        let name = self._name
+        raise tr(f"a line of `{name}` is longer than {limit} bytes", f"`{name}` 有一行超过了 {limit} 个字节")
+    ## Reads up to n bytes; an empty list means the end
+    ## zh: 读最多 n 个字节；返回空列表表示到了末尾
+    fn read(mut self, n: int) -> List[u8]!:
+        if self._at == self._buf.len(): _ = self._fill()?
+        let k = n.min(self._buf.len() - self._at)
+        let r = self._buf[self._at..self._at + k].copy()
+        self._at += k
+        Ok(r)
+    ## Reads exactly n bytes; an error when there are fewer
+    ## zh: 恰好读 n 个字节，不够则出错
+    fn read_exact(mut self, n: int) -> List[u8]!:
+        # n 可能来自对方，所以不按它一次分配到位
+        var r = List[u8].with_capacity(n.clamp(0, 1 << 20))
+        while r.len() < n:
+            let part = self.read(n - r.len())?
+            if part.is_empty():
+                let name = self._name
+                raise tr(f"`{name}` ended too early", f"`{name}` 提前结束了")
+            r.append(part)
+        Ok(r)
+    ## Reads to the end
+    ## zh: 读到末尾
+    fn read_bytes(mut self) -> List[u8]!:
+        # 普通文件的大小是已知的：一次分配到位，一次读完
+        let left = unsafe: rt_unread(self._fd)
+        if left > 0: self._buf.reserve(left + 65536)
+        while self._fill()?: pass
+        let n = self._buf.len()
+        # 缓冲区里几乎都是内容时直接交出去，不再复制
+        if self._at == 0 and self._buf._cap - n <= n // 8: return Ok(replace(mut self._buf, []))
+        let r = self._buf[self._at..].copy()
+        self._at = n
+        Ok(r)
+    ## Reads to the end as text; an error when it is not UTF-8
+    ## zh: 读到末尾，得到文本；内容不是 UTF-8 时出错
+    fn read_all(mut self) -> str!:
+        let b = self.read_bytes()?
+        let name = self._name
+        str.from_utf8(b).context(name)
+    ## Iterates over the lines; panics when reading fails, so use `read_line` to handle errors
+    ## zh: 逐行迭代；读取失败会 panic，需要处理错误时请用 `read_line`
+    fn lines(own self) -> ReaderLines: ReaderLines(self)
+
+impl Drop for Reader:
+    fn drop(mut self): if self._owned: _ = unsafe: close(self._fd)
+
+@unique
+struct ReaderLines:
+    _r: Reader
+impl Iterator[str] for ReaderLines:
+    fn next(mut self) -> str?: self._r.read_line().unwrap()
+
+# ---------------------------------------------------------------- 写入器
+
+## A buffered writer; finishes writing and closes at the end of its scope
+## zh: 带缓冲的写入器；离开作用域时自动写完并关闭
+@unique
+struct Writer:
+    _fd: i32
+    _owned: bool
+    _name: str
+    _buf: List[u8]
+
+    fn from_fd(fd: int, own name: str, owned: bool = true) -> Self: Self(fd as i32, owned, name, [])
+    fn write(mut self, s: str) -> ()!: self.write_bytes(s.bytes())
+    ## Writes some text and a line break
+    ## zh: 写一段文本，再加上换行
+    fn write_line(mut self, s: str) -> ()!:
+        self.write(s)?
+        self.write("\n")
+    fn write_bytes(mut self, data: List[u8]) -> ()!:
+        if self._buf.len() + data.len() > 65536: self.flush()?
+        if data.len() >= 65536: return self._send(data)
+        self._buf.extend_from(data)
+    fn _send(self, data: List[u8]) -> ()!:
+        if (unsafe: rt_write(self._fd, data._ptr, data.len())) < 0:
+            let name = self._name
+            raise last_error(tr(f"cannot write to `{name}`", f"无法写入 `{name}`"))
+    ## Really writes out what is in the buffer
+    ## zh: 把缓冲的内容真正写出去
+    fn flush(mut self) -> ()!:
+        if self._buf.is_empty(): return
+        let r = self._send(self._buf)
+        self._buf.clear()
+        r
+    ## Finishes writing and closes; unlike just letting go of it, this tells you whether the last write succeeded
+    ## zh: 写完并关闭；与直接丢弃相比，可以得知最后一次写入是否成功
+    fn close(own self) -> ()!:
+        var w = self
+        w.flush()
+impl Drop for Writer:
+    fn drop(mut self):
+        _ = self.flush()
+        if self._owned: _ = unsafe: close(self._fd)
+
+# ---------------------------------------------------------------- 标准输入输出
+
+const _STDIN: Mutex[Reader] = Mutex(Reader.from_fd(0, "stdin", false))
+
+## Reads a line of standard input without its line break; None at the end
+## zh: 读标准输入的一行，不含换行符；到末尾返回 None
+fn read_line() -> str?: _STDIN.with((mut r) => r.read_line()).unwrap()
+## Shows a prompt and reads a line: `let name = io.input("Name: ") ?? ""`
+## zh: 显示提示，然后读一行：`let name = io.input("名字：") ?? ""`
+fn input(prompt: str = "") -> str?:
+    print(prompt, end="")
+    flush()
+    read_line()
+## Reads all of standard input
+## zh: 读完标准输入的全部内容
+fn read_all() -> str!: _STDIN.with((mut r) => r.read_all())
+## Reads standard input line by line
+## zh: 逐行读标准输入
+fn lines() -> StdinLines: StdinLines()
+struct StdinLines
+impl Iterator[str] for StdinLines:
+    fn next(mut self) -> str?: read_line()
+
+## Writes out what `print` has buffered, right away
+## zh: 立即输出 `print` 缓冲的内容
+fn flush(): unsafe: rt_flush()
+## Whether standard output is a terminal, not a file or a pipe
+## zh: 标准输出是否是终端（而不是文件或管道）
+fn is_terminal() -> bool: (unsafe: isatty(1)) != 0
+## A writer for standard output, for large amounts of binary data
+## zh: 标准输出的写入器，用于大量输出二进制数据
+fn stdout() -> Writer: Writer.from_fd(1, "stdout", false)
+fn stderr() -> Writer: Writer.from_fd(2, "stderr", false)

@@ -1,0 +1,20 @@
+# `heng test` 的用例：有通过的，也有失败的
+fn half(x: int) -> int!: if x % 2 == 0: x // 2 else: raise f"{x} 是奇数"
+
+test "通过":
+    print("一行输出")
+    assert half(4)? == 2
+
+test "断言失败":
+    let a = [1, 2]
+    assert a.len() == 3, "长度不对"
+
+test "返回错误":
+    half(3)?
+
+test "崩溃":
+    let xs: List[int] = []
+    print(xs[half(2)?])
+
+test "只有这一个叫别的名字":
+    pass

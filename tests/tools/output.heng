@@ -1,0 +1,5 @@
+import std.os
+
+fn main():
+    let n = if os.args()[0] == "many": 1000000 else: 1
+    for i in 0..n: print(i)

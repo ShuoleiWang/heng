@@ -1,0 +1,95 @@
+# 可变借用指向变量本身：经过它可以换掉整个 `dyn` 值、整个函数值
+trait Nm:
+    fn nm(self) -> str
+    fn add(mut self, s: str)
+struct P:
+    name: str
+impl Nm for P:
+    fn nm(self) -> str: self.name.copy()
+    fn add(mut self, s: str): self.name += s
+fn mk(s: str) -> dyn Nm: P(s.copy()) as dyn Nm
+fn set(mut x: dyn Nm, own v: dyn Nm): x = v
+fn grow(mut x: dyn Nm): x.add("!")
+fn grow2[T: Nm](mut x: T): x.add("?")
+fn first(mut xs: List[dyn Nm]) -> mut dyn Nm: xs[0]
+struct Holder:
+    it: dyn Nm
+    fn get(mut self) -> mut dyn Nm: self.it
+fn main():
+    var p = P("p")
+    grow2(mut p)
+    print(p.name)
+    var y = mk("a")
+    set(mut y, mk("b"))
+    let old = replace(mut y, mk("c"))
+    var z = mk("d")
+    swap(mut y, mut z)
+    print(old.nm(), y.nm(), z.nm())
+    grow(mut y)
+    grow2(mut y)
+    print(y.nm())
+    var fs: List[dyn Nm] = [mk("a"), mk("b")]
+    for f in mut fs: f.add("?")
+    for f in mut fs: grow(mut f)
+    print([f.nm() for f in fs])
+    for f in mut fs: f = mk("c")
+    print([f.nm() for f in fs])
+    fs[0] = mk("d")
+    let r = mut fs[1]
+    r.add("r")
+    r = mk("e")
+    print([f.nm() for f in fs])
+    let r2 = mut first(mut fs)
+    r2.add("1")
+    r2 = mk("g")
+    r2.add("2")
+    print([f.nm() for f in fs])
+    if let Some(x) = fs.get_mut(0):
+        x.add("g")
+        x = mk("f")
+    print([f.nm() for f in fs])
+    var h = Holder(mk("h"))
+    h.get().add("i")
+    h.get() = mk("j")
+    h.get().add("k")
+    print(h.it.nm())
+    match mut h:
+        case Holder(it):
+            it.add("m")
+            it = mk("n")
+    print(h.it.nm())
+    var o: dyn Nm? = Some(mk("o"))
+    if let Some(x) = mut o:
+        x = mk("q")
+        x.add("r")
+    print(o.map(x => x.nm()))
+    fs.swap(0, 1)
+    fs.sort_by(x => x.nm())
+    print([f.nm() for f in fs])
+    # 闭包修改捕获不了，但参数可以
+    let each: fn(mut dyn Nm) = (mut x) => x.add("!")
+    each(mut fs[0])
+    let each2 = (mut x: dyn Nm) => x = mk("z")
+    each2(mut fs[1])
+    print([f.nm() for f in fs])
+    # 一个 dyn 装进另一个 dyn
+    var w = (mk("w") as dyn Nm)
+    w.add("x")
+    print(w.nm())
+    let q: ref dyn Nm = ref p
+    print(q.nm(), look(p), look(w))
+    values()
+fn look(x: dyn Nm) -> int: x.nm().len()
+fn turn(mut f: fn(int) -> int, k: int): f = own (n: int) => n * k
+fn values():
+    var f: fn(int) -> int = x => x + 1
+    let old = replace(mut f, own (x: int) => x * 10)
+    print(old(3), f(3))
+    var g: fn(int) -> int = own (x: int) => x - 1
+    swap(mut f, mut g)
+    print(f(3), g(3))
+    turn(mut f, 7)
+    print(f(3))
+    var fs = [f, g]
+    for h in mut fs: turn(mut h, 5)
+    print([h(2) for h in fs])

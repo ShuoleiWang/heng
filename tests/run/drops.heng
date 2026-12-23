@@ -1,0 +1,34 @@
+struct Loud:
+    name: str
+impl Drop for Loud:
+    fn drop(mut self): print("drop", self.name)
+
+fn make(s: str) -> Loud: Loud(s.copy())
+fn give(own l: Loud) -> Loud: l
+
+fn main():
+    let people = [("bob", 30), ("al", 25)]
+    print(people.iter().map(p => p.0).max(), people)
+    print(f"[{7:>8.2f}] [{3.14159:<8.3}] [{"ab":^6}] [{255:#x}] [{1234567:,}] [{-5:+04}] [{0.256:.1%}] [{42:08b}]")
+    let a = make("a")
+    var b = make("b")
+    b = make("b2")
+    let c = give(a)
+    print("before", c.name)
+    if c.name.len() > 0:
+        let d = c
+        print("moved", d.name)
+    var opt: Loud? = Some(make("o"))
+    match own opt:
+        case Some(x): print("got", x.name)
+        case None: pass
+    opt = None
+    let xs = [make("x1"), make("x2")]
+    for x in own xs:
+        if x.name == "x2": continue
+        print("loop", x.name)
+    let m = {"k": make("mv")}
+    print(m.len())
+    let (p, q) = (make("p"), make("q"))
+    _ = make("tmp")
+    print("end")

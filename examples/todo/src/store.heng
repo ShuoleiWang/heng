@@ -1,0 +1,87 @@
+## Tasks, and how they are kept on disk.
+import std.fs
+import std.json
+from std.json import ToJson, FromJson
+
+enum Priority:
+    Low
+    Normal
+    High
+
+    fn parse(s: str) -> Priority!:
+        match s:
+            case "low": Ok(Priority.Low)
+            case "normal": Ok(Priority.Normal)
+            case "high": Ok(Priority.High)
+            case _: raise f"unknown priority `{s}`; use low, normal or high"
+
+struct Task:
+    id: int
+    title: str
+    priority: Priority = Priority.Normal
+    done: bool = false
+    tags: List[str] = []
+
+# Without a body: implemented field by field
+impl ToJson for Priority
+impl FromJson for Priority
+impl ToJson for Task
+impl FromJson for Task
+
+struct Store:
+    tasks: List[Task] = []
+
+    ## A missing file is an empty list. A broken one is an error: no data is dropped quietly
+    fn load(path: str) -> Store!:
+        if not fs.exists(path): return Ok(Store())
+        let text = fs.read(path)?
+        let tasks = json.decode[List[Task]](text).context(f"reading {path}")?
+        Ok(Store(tasks))
+
+    ## Writes a temporary file and renames it, so losing power halfway does not destroy the old list
+    fn save(self, path: str) -> ()!:
+        let tmp = path + ".tmp"
+        fs.write(tmp, json.encode_pretty(self.tasks) + "\n")?
+        fs.rename(tmp, path)
+
+    ## Adds a task and returns its number
+    fn add(mut self, own title: str, priority: Priority, own tags: List[str]) -> int:
+        let id = (self.tasks.iter().map(t => t.id).max() ?? 0) + 1
+        self.tasks.push(Task(id, title, priority, tags=tags))
+        id
+
+    fn finish(mut self, id: int) -> ()!:
+        let t = mut self._find(id)?
+        if t.done: raise f"task {id} is already done"
+        t.done = true
+
+    fn remove(mut self, id: int) -> Task!:
+        let i = self.tasks.iter().position(t => t.id == id) ?? raise f"there is no task {id}"
+        Ok(self.tasks.remove(i))
+
+    ## Unfinished tasks first, then by priority, then by number
+    fn sorted(self) -> List[ref Task]:
+        var v = self.tasks.iter().collect()
+        v.sort_by(t => (t.done, -(t.priority as int), t.id))
+        v
+
+    fn _find(mut self, id: int) -> mut Task!:
+        for t in mut self.tasks:
+            if t.id == id: return Ok(mut t)
+        raise f"there is no task {id}"
+
+test "numbers go up, and removing does not reuse them":
+    var s = Store()
+    assert s.add("a", Priority.Low, []) == 1
+    assert s.add("b", Priority.High, []) == 2
+    s.remove(1)?
+    assert s.add("c", Priority.Normal, []) == 3
+    assert [t.title.copy() for t in s.sorted()] == ["b", "c"]
+
+test "finishing":
+    var s = Store()
+    s.add("a", Priority.Low, [])
+    s.finish(1)?
+    assert s.tasks[0].done
+    assert str(s.finish(1).unwrap_err()) == "task 1 is already done"
+    assert str(s.finish(9).unwrap_err()) == "there is no task 9"

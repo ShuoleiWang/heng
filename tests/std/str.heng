@@ -1,0 +1,105 @@
+import std.random
+
+fn texts(it: List[ref str]) -> str: it.iter().map(s => f"<{s}>").collect().join("")
+
+test "由字节构造":
+    assert str.from_utf8([0xE4, 0xBD, 0xA0, 0x61])? == "你a"
+    # 截断、过长的编码、代理项、超出范围
+    let bad: List[List[u8]] = [[0xE4, 0xBD], [0xC0, 0x80], [0xE0, 0x80, 0x80], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80], [0xFF], [0x80]]
+    for b in bad: assert str.from_utf8(b.copy()).is_err()
+    let mixed: List[u8] = [0x61, 0xFF, 0x62, 0xE4, 0xBD, 0x63, 0xF0, 0x9F]
+    assert str.from_utf8_lossy(mixed) == "a�b�c�"
+    assert "你a".copy().into_bytes() == [0xE4, 0xBD, 0xA0, 0x61] and "ab".bytes().len() == 2
+    assert (unsafe: str.from_utf8_unchecked([65, 66])) == "AB"
+    unsafe: assert str.from_c("你好".c_str()?.ptr())? == "你好"
+    assert "a\0b".c_str().is_err()
+
+test "字符边界与切片":
+    let s = "a你好b"
+    assert [i for i in 0..=8 if s.is_boundary(i)] == [0, 1, 4, 7, 8] and not s.is_boundary(9)
+    assert s[1..4] == "你" and s[7..] == "b" and s[..0] == "" and s[-1..] == "b" and s[..-1] == "a你好"
+    assert s.char_indices().collect() == [(0, 'a'), (1, '你'), (4, '好'), (7, 'b')]
+    assert s.chars().len() == 4 and s.chars().collect().rev().collect() == ['b', '好', '你', 'a']
+    assert s[0] == 'a' and s[1] == 0xE4 and s.reversed() == "b好你a"
+
+test "修改":
+    var s = str.with_capacity(10)
+    for c in ['a', '\u{E9}', '中', '😀']: s.push(c)
+    assert s == "aé中😀" and s.len() == 10
+    assert s.pop() == Some('😀') and s.pop() == Some('中')
+    s.insert(1, "XY")
+    s.insert(0, "")
+    s.insert(s.len(), "尾")
+    assert s == "aXYé尾"
+    s.truncate(3)
+    s += "z"
+    s.push_str("!")
+    s.reserve(1000)
+    assert s == "aXYz!"
+    s.clear()
+    assert s.is_empty() and s.pop() == None
+    # 字面量是只读的内存，修改时要先搬到堆上
+    var t = "abc"
+    t.push('d')
+    assert t == "abcd" and "abc" == t[..3]
+
+test "查找":
+    let s = "a-b--c"
+    assert s.find("-") == Some(1) and s.rfind("-") == Some(4) and s.find('c') == Some(5) and s.rfind('a') == Some(0) and s.find("x") == None and s.rfind('x') == None
+    assert s.count("-") == 3 and "aaaa".count("aa") == 2 and s.contains("--") and '-' in s and "b-" in s
+    assert s.starts_with("a-") and s.starts_with('a') and not s.starts_with("-") and s.ends_with("c") and s.ends_with('c') and not s.ends_with("-")
+    assert s.strip_prefix("a-") == Some("b--c") and s.strip_suffix('c') == Some("a-b--") and s.strip_prefix('x') == None and s.strip_suffix("a") == None
+    assert "中文中".rfind("中") == Some(6) and "中文".find('文') == Some(3) and "x".find("") == Some(0) and "".find("x") == None and "abc".rfind("") == Some(3)
+
+test "切开":
+    assert texts("a,b,,c".split(",").collect()) == "<a><b><><c>" and texts("".split(",").collect()) == "<>" and texts(",".split(',').collect()) == "<><>"
+    assert texts("a你b你".split('你').collect()) == "<a><b><>" and texts("a--b-c".split("--").collect()) == "<a><b-c>"
+    assert texts("  a\t b\n\u{3000}c ".words().collect()) == "<a><b><c>" and " \n".words().count() == 0
+    assert texts("a\r\nb\n\nc".lines().collect()) == "<a><b><><c>" and texts("a\n".lines().collect()) == "<a>" and "".lines().count() == 0
+    let (k, v) = "key=a=b".split_once("=").unwrap()
+    assert k == "key" and v == "a=b" and "key".split_once('=').is_none()
+
+test "去掉首尾":
+    let s = " \t你 好\n "
+    assert s.trim() == "你 好" and s.trim_start() == "你 好\n " and s.trim_end() == " \t你 好" and " ".trim() == ""
+    assert "--a-b!-".trim_chars("-!") == "a-b" and "。好。".trim_chars("。") == "好" and "--".trim_chars("-") == ""
+
+test "空白字符的判断处处一致":
+    var spaces: List[int] = []
+    for n in 0..0x3100:
+        let c = char(n)
+        let space = c.is_space()
+        if space: spaces.push(n)
+        assert (f"{c}x{c}".trim() == "x") == space and (f"x{c}y".words().count() == 2) == space, f"U+{n:X}"
+        assert (f"{c}x".trim_start() == "x") == space and (f"中{c}".trim_end() == "中") == space, f"U+{n:X}"
+    assert spaces.len() == 25
+
+test "变换":
+    assert "aXbX".replace("X", "--") == "a--b--" and "aaa".replace("aa", "b") == "ba" and "中a中".replace('中', "") == "a" and "abc".replace("x", "y") == "abc"
+    assert "Straße Éa".upper() == "STRAßE ÉA"
+    assert "ÀB你".lower() == "àb你" and "ab".repeat(3) == "ababab" and "ab" * 0 == "" and "x".repeat(1) == "x"
+    assert ["a", "b"].concat() == "ab" and "a" + "b" + "c" == "abc" and ["a"].join(",") == "a" and [1, 2].join("-") == "1-2"
+
+test "次序与相等":
+    assert "a" < "b" and "a" < "aa" and "Z" < "a" and "中" > "z" and "" < "a" and "ab".cmp("ab") == 0 and "ab" != "abc"
+
+test "字符":
+    assert '中'.code() == 0x4E2D and '中'.len_utf8() == 3 and 'a'.is_ascii() and not 'é'.is_ascii()
+    assert 'é'.is_alpha() and '中'.is_alpha() and not '1'.is_alpha() and '1'.is_alnum() and '_'.is_alnum() == false
+    assert 'É'.is_upper() and 'é'.is_lower() and 'É'.lower() == 'é' and 'z'.upper() == 'Z' and not '中'.is_upper()
+    assert ' '.is_space() and '\u{3000}'.is_space() and not 'a'.is_space()
+    assert ['7'.to_digit(), 'f'.to_digit(16), 'G'.to_digit(16), 'z'.to_digit(36), '8'.to_digit(8)] == [Some(7), Some(15), None, Some(35), None]
+    assert char(0x1F600) == '😀' and '\u{41}' == 'A' and '\x41' == 'A'
+
+test "切片、查找、替换：随机文本与逐字节的写法一致":
+    var rng = random.Rng(11)
+    let letters = ["a", "b", "ab", "中", "é", "-"]
+    let make = (mut rng: random.Rng, n: int) => [rng.choice(letters).copy() for _ in 0..rng.int(0..n)].concat()
+    for _ in 0..3000:
+        let (s, p) = (make(mut rng, 12), make(mut rng, 3))
+        let all = [i for i in 0..=s.len() if i + p.len() <= s.len() and s.bytes()[i..i + p.len()] == p.bytes() and s.is_boundary(i)]
+        assert s.find(p) == all.first().copy() and s.rfind(p) == all.last().copy()
+        assert s.starts_with(p) == all.contains(0) and s.ends_with(p) == all.contains(s.len() - p.len())
+        if not p.is_empty():
+            let parts = s.split(p).collect()
+            assert parts.join(p) == s and parts.len() == s.count(p) + 1 and s.replace(p, "<>") == parts.join("<>")

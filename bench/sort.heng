@@ -1,0 +1,19 @@
+# 排序：一千万以内的整数，以及按两个字段排序的结构体
+import std.os
+
+struct Item:
+    group: int
+    value: int
+
+fn main() -> ()!:
+    let n = int.parse(os.args()[0])?
+    var x = 12345
+    var xs: List[int] = []
+    for _ in 0..n:
+        x = (x * 1103515245 + 12345) % 2147483648
+        xs.push(x)
+    var items = xs.iter().map(v => Item(v % 1000, v)).collect()
+    xs.sort()
+    items.sort_by(t => (t.group, -t.value))
+    print(xs[0], xs[n // 2], xs[-1])
+    print(items[0], items[n // 2], items[-1])

@@ -1,0 +1,72 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700;800&family=Noto+Sans+SC:wght@400;500;700;900&display=swap">
+<style>
+:root{--red:#d2351d;--brass:#f3b72f;--ink:#17130f;--stone:#e4dfd6;--bg:#fff;--fg:#17130f;--line:#17130f}
+[data-theme=dark]{--stone:#2d2822;--bg:#0d1117;--fg:#f4eee4;--line:#6d6457;--brass:#e0a526}
+*{box-sizing:border-box;margin:0;font-variant-ligatures:none!important}body{background:transparent;font-family:"Noto Sans SC",sans-serif;color:var(--fg)}
+.art{position:relative;overflow:hidden}
+.banner,.social{background:var(--red);color:#fff;border-radius:18px;width:1280px;height:470px}
+.social{border-radius:0;height:640px}
+.blk{position:absolute;background:#fff;color:#17130f;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15}
+.blk b{font-weight:900;font-size:40px}.social .blk b{font-size:52px}.social .blk span{font-size:22px}.blk span{font:700 17px "JetBrains Mono";margin-top:6px;color:#5b5349}
+.beam{position:absolute;background:#fff;height:14px;border-radius:2px}
+.piv{position:absolute;width:0;height:0;border:34px solid transparent;border-top:0;border-bottom:52px solid #fff}
+.small{position:absolute;background:#f3b72f;color:#17130f;display:grid;place-items:center;font-weight:900}
+.ttl{position:absolute;left:404px;right:56px}
+.ttl h1{font-weight:900;font-size:118px;line-height:1;letter-spacing:-.01em;display:flex;align-items:baseline;gap:26px}
+.ttl h1 em{font-style:normal;font-size:76px}
+.ttl p{font-weight:900;font-size:37px;line-height:1.3;margin-top:22px}
+.ttl small{display:block;font-size:22px;font-weight:500;line-height:1.5;margin-top:14px;opacity:.94}
+.board{width:1280px;display:grid;grid-template-columns:46px 1fr 1fr;grid-template-rows:48px 1fr 1fr;border:3px solid var(--line);background:var(--bg);border-radius:0}
+.ax{font-weight:700;font-size:20px;display:grid;place-items:center}
+.side{writing-mode:vertical-rl;letter-spacing:.1em}.en .side{letter-spacing:.02em;transform:rotate(180deg)}
+.q{border:0 solid var(--line);border-width:3px 0 0 3px;padding:26px 28px 28px;min-height:232px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+.q b{font-weight:900;font-size:42px;line-height:1.15;display:block}.q i{font-style:normal;font-size:20px;display:block;margin-top:6px}
+.q div:last-child{display:flex;flex-wrap:wrap;gap:9px}
+.q u{text-decoration:none;border:2px solid currentColor;padding:7px 13px;font-size:19px;font-weight:500}
+.q code{font:700 17px "JetBrains Mono","Noto Sans SC"}
+.q1{background:var(--brass);color:#17130f}.q2{background:var(--stone)}.q3{background:var(--red);color:#fff}
+.speed{width:1280px;background:var(--red);color:#fff;border-radius:18px;padding:44px 52px 34px;display:grid;grid-template-columns:372px 1fr;gap:56px}
+.speed h2{font-weight:900;font-size:42px;line-height:1.22}
+.n{margin-top:26px;font-size:18px;line-height:1.5}.n b{display:block;font-weight:900;font-size:62px;line-height:1.08}
+.lg{display:flex;gap:28px;font-size:18px;margin-bottom:12px;align-items:center}.lg span{display:flex;gap:9px;align-items:center}
+.d{width:20px;height:20px;border-radius:50%;background:#fff;flex:none}.r{background:#17130f;border-radius:0;transform:rotate(45deg) scale(.86)}.bar{width:5px;height:22px;background:#f3b72f}
+.row{display:grid;grid-template-columns:196px 1fr;gap:18px;align-items:center;height:54px}
+.row b{font-size:19px;font-weight:900;display:block;line-height:1.25}.row small{font-size:14.5px;opacity:.92;display:block;line-height:1.25}
+.tr{position:relative;height:54px;border-top:1px solid rgba(255,255,255,.42)}
+.tr:before{content:"";position:absolute;left:var(--one);top:0;bottom:0;width:5px;margin-left:-2.5px;background:#f3b72f}
+.tr .d{position:absolute;top:50%;margin:-10px 0 0 -10px}.tr em{position:absolute;top:50%;margin-top:-9px;font:700 16px/1.1 "JetBrains Mono";white-space:nowrap}
+.sc{position:relative;height:28px;font-size:15.5px}.sc span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.ft{font-size:15.5px;line-height:1.55;margin-top:14px;opacity:.95}
+</style></head><body><div id="a"></div><script>
+const P=new URLSearchParams(location.search),L=P.get('lang')||'zh',K=P.get('kind'),zh=L=='zh';
+document.documentElement.dataset.theme=P.get('theme')||'light';document.body.className=L;
+const T=(a,b)=>zh?a:b,box=document.getElementById('a');
+// 三个大方块的重心离支点 d，一个边长减半的方块离支点 12d：面积比正好 12:1
+const lever=(y,x0,end,s=130)=>{const c=x0+s,t=s/2,d=(end-t/2-c)/13,p=c+d;return `
+<div class="blk" style="left:${x0+s/2}px;top:${y-2*s-5}px;width:${s}px;height:${s}px"><b>${T('易用','easy')}</b><span>Python</span></div>
+<div class="blk" style="left:${x0-2.5}px;top:${y-s}px;width:${s}px;height:${s}px"><b>${T('安全','safe')}</b><span>Rust</span></div>
+<div class="blk" style="left:${x0+s+2.5}px;top:${y-s}px;width:${s}px;height:${s}px"><b>${T('快','fast')}</b><span>C++</span></div>
+<div class="beam" style="left:${x0-26}px;width:${end-x0+50}px;top:${y+5}px"></div>
+<div class="piv" style="left:${p-34}px;top:${y+24}px"></div>
+<div class="small" style="left:${end-t}px;top:${y-t}px;width:${t}px;height:${t}px;font-size:${Math.round(t*.36)}px">${T('代价','cost')}</div>`};
+if(K=='banner')box.innerHTML=`<div class="art banner">${lever(346,82,1206)}<div class="ttl" style="top:64px"><h1>${T('衡<em>Heng</em>','Heng<em>衡</em>')}</h1><p>${T('代价可见，仪式隐形的编程语言','Visible costs. Invisible ceremony.')}</p><small>${T('静态类型，编译到机器码；没有垃圾回收，也不写生命周期','Statically typed, compiled to machine code.<br>No garbage collector, no lifetime annotations.')}</small></div></div>`;
+if(K=='social')box.innerHTML=`<div class="art social">${lever(506,84,1200,170)}<div class="ttl" style="top:128px;left:480px;right:40px"><h1 style="font-size:136px">${T('衡<em style="font-size:88px">Heng</em>','Heng<em style="font-size:88px">衡</em>')}</h1><p style="font-size:${zh?42:42}px">${T('代价可见，仪式隐形的编程语言','Visible costs. Invisible ceremony.')}</p><small style="font-size:26px">${T('编译器 · 标准库 · 调试器 · 包管理器 · VS Code','compiler · standard library · debugger<br>package manager · VS Code')}</small></div></div>`;
+if(K=='board'){const Q=[
+[T('隐形','invisible'),T('什么都不用写','nothing to write'),T('借用参数|释放资源|移动|类型推断','borrowed arguments|freeing resources|moves|type inference')],
+[T('写一个词','one word'),T('代价留在代码里','the cost stays in the code'),'<code>.copy()</code>|<code>Box</code>|<code>Shared</code>|<code>dyn</code>'],
+[T('在边界上说一次','say it once'),T('写进函数签名','in the function signature'),'<code>mut</code>|<code>-&gt; ref(a, b) str</code>|'+T('参数类型','parameter types')],
+[T('必须处理','must be handled'),T('忽略就编译不过','ignoring it does not compile'),'<code>T!</code> <code>?</code>|<code>T?</code> <code>??</code>|<code>unsafe:</code>']];
+const q=i=>`<div class="q q${i}"><div><b>${Q[i][0]}</b><i>${Q[i][1]}</i></div><div>${Q[i][2].split('|').map(x=>`<u>${x}</u>`).join('')}</div></div>`;
+box.innerHTML=`<div class="art board"><div class="ax"></div><div class="ax">${T('运行时不花钱','free at run time')}</div><div class="ax">${T('运行时要花钱','costs something at run time')}</div><div class="ax side">${T('编译器能确定','compiler can tell')}</div>${q(0)}${q(1)}<div class="ax side">${T('编译器不能确定','compiler cannot tell')}</div>${q(2)}${q(3)}</div>`}
+if(K=='speed'){const lo=.4,hi=1.5,x=v=>(v-lo)/(hi-lo)*100,left=v=>v<1&&v>.6;
+const lab=(v,l)=>`<em style="${l?`right:${100-x(v)}%;margin-right:18px`:`left:${x(v)}%;margin-left:18px`}">${v.toFixed(2)}</em>`;
+const R=[[T('行星模拟','n-body'),T('浮点、结构体','floats, structs'),1.12,.84],[T('谱范数','spectral norm'),T('嵌套循环、整除','nested loops'),.88,.88],[T('排列','fannkuch'),T('小数组下标','small arrays'),1.05,.98],[T('素数筛','sieve'),T('大数组跳跃写入','strided writes'),.86,1.03],[T('矩阵乘法','matrix product'),T('可向量化的循环','vectorizable loop'),1.02,.98],[T('二叉树','binary trees'),T('大量小对象','many small objects'),1.28,1.02],[T('词频','word count'),T('切分文本、哈希表','text, hash map'),1.24,.95],[T('排序','sorting'),T('整数与结构体','integers, structs'),1.02,.50]];
+box.innerHTML=`<div class="art speed"><div><h2>${T('与 C++、Rust<br>在同一档，<br>排序除外','In the league of<br>C++ and Rust,<br>except at sorting')}</h2>
+<div class="n"><b>5%</b>${T('下标越界和整数溢出始终检查。<br>全部去掉，平均也只快这么多','bounds and overflow are always<br>checked; removing every check<br>gains only this much')}</div>
+<div class="n"><b>5–67×</b>${T('同样的算法，比 Python 3.13 快','faster than Python 3.13<br>on the same algorithms')}</div></div>
+<div><div class="lg"><span><i class="bar"></i>${T('衡 = 1','Heng = 1')}</span><span><i class="d"></i>C++ (clang 18 -O2)</span><span><i class="d r"></i>Rust (1.97 -O)</span></div>
+<div style="--one:${x(1)}%">${R.map(([n,w,c,r])=>`<div class="row"><div><b>${n}</b><small>${w}</small></div><div class="tr"><i class="d" style="left:${x(c)}%${c==r?';top:29%':''}"></i><i class="d r" style="left:${x(r)}%${c==r?';top:71%':''}"></i>${lab(c,left(c))}${c==r?'':lab(r,left(r))}</div></div>`).join('')}</div>
+<div class="row" style="height:28px"><span></span><div class="sc">${[[T('比衡快一倍','twice as fast'),.5],[T('一样','same'),1],[T('慢三成','30% slower'),1.3]].map(([t,v])=>`<span style="left:${x(v)}%">${t}</span>`).join('')}</div></div>
+<p class="ft">${T('用时与衡之比，越靠左越快。4 核虚拟机，交替运行 20 轮取最快的一次；一成以内的差别属于抖动。','Running time relative to Heng; further left is faster. 4-core VM, best of 20 interleaved runs; differences under 10% are noise.')}</p></div></div>`}
+</script></body></html>

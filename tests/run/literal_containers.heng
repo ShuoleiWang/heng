@@ -1,0 +1,17 @@
+# 元素是字面量的容器参与运算：宽度由后面的用法决定
+fn total(xs: List[u8]) -> int: xs.iter().map(x => x as int).sum()
+
+fn main():
+    let zeros = [0] * 3
+    let bytes: List[u8] = [7] * 4
+    let halves = [0.5] * 2
+    let singles: List[f32] = [1.5] * 2
+    print(zeros, bytes, halves, singles, total([200] * 3))
+    print({1, 2} | {2, 3}, {1, 2} & {2, 3}, {1, 2} - {2, 3})
+    print([1] + [2], ["ab"] * 2, "ab" * 2, [[0] * 2] * 2)
+    var grid = [[0] * 3 for _ in 0..2]
+    grid[1][2] = 5
+    print(grid, [1, 2].sorted(), [3, 1].iter().max(), [1.5, 0.5].sorted())
+    var seen: Set[u8] = {1}
+    seen = seen | {2}
+    print(seen, {1: 2} == {1: 2}, [1, 2] < [1, 3])

@@ -1,0 +1,42 @@
+import std.math
+fn twice(x: int) -> int: x * 2
+fn even(x: int) -> bool: x % 2 == 0
+fn size(s: str) -> int: s.len()
+fn bump(mut x: int): x += 100
+fn scaled(x: int, by: int = 10) -> int: x * by
+fn eat(own s: str) -> int: s.len()
+struct P:
+    x: int
+    fn double(self) -> int: self.x * 2
+enum Shape:
+    Dot
+    Circle(r: float)
+struct User:
+    name: str
+fn main():
+    let xs = [1, 2, 3]
+    let ws = ["a", "bcd"]
+    print(xs.iter().map(twice).collect())
+    print(xs.iter().filter(even).collect())
+    print(ws.iter().map(size).collect())
+    print((1..4).iter().map(twice).collect())
+    print([P(1), P(2)].iter().map(P.double).collect())
+    print(["1", "2"].iter().map(x => int.parse(x)).collect())
+    print(["1", "2"].iter().map(int.parse).collect())
+    print(xs.iter().map(str).collect())
+    print(xs.iter().map(float).collect())
+    print(ws.iter().map(str.len).collect())
+    print(ws.iter().map(str.upper).collect())
+    print(xs.iter().map(scaled).collect())
+    print([1.0, 4.0].into_iter().map(math.sqrt).collect())
+    print([1.0, 4.0].into_iter().map(Shape.Circle).collect())
+    print(ws.copy().into_iter().map(User).collect())
+    print(ws.copy().into_iter().map(eat).collect())
+    print(xs.iter().map(Some).collect())
+    print(Some(3).map(twice), Some("abc").map(str.len))
+    xs.iter().each(print)
+    var ys = [1, 2]
+    ys.iter_mut().each(bump)
+    print(ys)
+    let f = twice
+    print(f(4))

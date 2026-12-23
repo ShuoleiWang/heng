@@ -1,0 +1,174 @@
+## The file system: reading and writing files, working with directories.
+##
+##     let text = fs.read("notes.txt")?
+##     fs.write("copy.txt", text)?
+## zh: 文件系统：读写文件、目录操作。
+##
+##     let text = fs.read("notes.txt")?
+##     fs.write("copy.txt", text)?
+from std.core.panic import tr
+from std.core.intrinsics import list_view
+from std.io import Reader, Writer
+from std.os import last_error, from_c, _c
+from std.time import DateTime
+import std.path as _path
+import std.random
+import std.os
+
+extern fn rt_open(path: ptr[u8], mode: int) -> i32
+extern fn rt_stat(path: ptr[u8], follow: i32, out: ptr[int]) -> i32
+extern fn rt_dir_open(path: ptr[u8]) -> ptr[u8]
+extern fn rt_dir_next(d: ptr[u8]) -> ptr[u8]
+extern fn rt_dir_close(d: ptr[u8])
+extern fn mkdir(path: ptr[u8], mode: i32) -> i32
+extern fn unlink(path: ptr[u8]) -> i32
+extern fn rmdir(path: ptr[u8]) -> i32
+@symbol("rename")
+extern fn c_rename(a: ptr[u8], b: ptr[u8]) -> i32
+
+fn _open(path: str, mode: int) -> int!:
+    let p = _c(path)?
+    let fd = unsafe: rt_open(p.ptr(), mode)
+    if fd < 0: raise last_error(tr(f"cannot open `{path}`", f"无法打开 `{path}`"))
+    fd as int
+
+## Opens a file for reading
+## zh: 打开文件用于读取
+fn open(path: str) -> Reader!: Reader.from_fd(_open(path, 0)?, path.copy())
+## Creates a file for writing; existing contents are cleared
+## zh: 创建文件用于写入；已有的内容会被清空
+fn create(path: str) -> Writer!: Writer.from_fd(_open(path, 1)?, path.copy())
+## Opens a file to append to it
+## zh: 打开文件，在末尾追加
+fn open_append(path: str) -> Writer!: Writer.from_fd(_open(path, 2)?, path.copy())
+## Creates a new file; an error when it already exists
+## zh: 创建新文件；文件已经存在时出错
+fn create_new(path: str) -> Writer!: Writer.from_fd(_open(path, 4)?, path.copy())
+
+## Reads a whole text file; an error when it is not UTF-8
+## zh: 读取整个文本文件；内容不是 UTF-8 时出错
+fn read(path: str) -> str!:
+    var r = open(path)?
+    r.read_all()
+fn read_bytes(path: str) -> List[u8]!:
+    var r = open(path)?
+    r.read_bytes()
+## Reads all lines, without the line breaks
+## zh: 读取全部行，不含换行符
+fn read_lines(path: str) -> List[str]!: [l.copy() for l in read(path)?.lines()]
+## Writes a whole file, replacing what was there
+## zh: 写入整个文件，覆盖原有内容
+fn write(path: str, text: str) -> ()!: write_bytes(path, text.bytes())
+fn write_bytes(path: str, data: List[u8]) -> ()!:
+    var w = create(path)?
+    w.write_bytes(data)?
+    w.close()
+## Appends text to a file
+## zh: 在文件末尾追加文本
+fn append(path: str, text: str) -> ()!:
+    var w = open_append(path)?
+    w.write(text)?
+    w.close()
+
+## The kind of a directory entry
+## zh: 目录项的种类
+enum Kind:
+    File
+    Dir
+    Link
+    Other
+## Basic facts about a file
+## zh: 文件的基本信息
+struct Info:
+    kind: Kind
+    size: int
+    modified: DateTime
+    ## Unix permission bits
+    ## zh: Unix 权限位
+    mode: int
+fn _stat(path: str, follow: bool) -> List[int]?:
+    let Ok(p) = _c(path) else: return None
+    var o = List[int].filled(4, 0)
+    if (unsafe: rt_stat(p.ptr(), follow as i32, o._ptr)) != 0: None else: Some(o)
+fn info(path: str) -> Info!:
+    let Some(o) = _stat(path, true) else: raise last_error(tr(f"cannot access `{path}`", f"无法访问 `{path}`"))
+    Info([Kind.File, Kind.Dir, Kind.Link, Kind.Other][o[0]], o[1], DateTime.from_unix_nanos(o[2]), o[3])
+fn exists(path: str) -> bool: _stat(path, true).is_some()
+fn is_file(path: str) -> bool: if let Some(o) = _stat(path, true): o[0] == 0 else: false
+fn is_dir(path: str) -> bool: if let Some(o) = _stat(path, true): o[0] == 1 else: false
+
+## The names in a directory in alphabetical order, without `.` and `..`
+## zh: 目录里的名字，按字母顺序排列，不含 `.` 和 `..`
+fn list_dir(path: str) -> List[str]!:
+    let p = _c(path)?
+    let d = unsafe: rt_dir_open(p.ptr())
+    if d.is_null(): raise last_error(tr(f"cannot read directory `{path}`", f"无法读取目录 `{path}`"))
+    var out: List[str] = []
+    unsafe:
+        while true:
+            let e = rt_dir_next(d)
+            if e.is_null(): break
+            out.push(from_c(e))
+        rt_dir_close(d)
+    out.sort()
+    out
+## All files below a directory, at any depth; the paths returned start with `path`
+## zh: 目录下的全部文件（包括各级子目录里的），返回以 path 开头的路径
+fn walk(path: str) -> List[str]!:
+    var out: List[str] = []
+    var todo = [path.copy()]
+    while let Some(d) = todo.pop():
+        var sub: List[str] = []
+        for n in list_dir(d)?:
+            let p = _path.join(d, n)
+            # 不跟随符号链接，避免绕圈
+            if let Some(o) = _stat(p, false): if o[0] == 1: sub.push(p) else: out.push(p)
+        sub.reverse()
+        todo.append(sub)
+    out.sort()
+    out
+
+## Creates a directory; its parent must exist
+## zh: 创建目录，上级目录必须存在
+fn make_dir(path: str) -> ()!:
+    let p = _c(path)?
+    if (unsafe: mkdir(p.ptr(), 0x1FF)) != 0: raise last_error(tr(f"cannot create directory `{path}`", f"无法创建目录 `{path}`"))
+## Creates a directory and any missing parents; fine when it already exists
+## zh: 创建目录以及缺少的上级目录；已经存在也不算错
+fn make_dirs(path: str) -> ()!:
+    if is_dir(path): return
+    let up = _path.parent(path)
+    if up != path and up != ".": make_dirs(up)?
+    if let Err(e) = make_dir(path): if not is_dir(path): raise e
+## Deletes a file or an empty directory
+## zh: 删除文件或空目录
+fn remove(path: str) -> ()!:
+    let p = _c(path)?
+    let dir = if let Some(o) = _stat(path, false): o[0] == 1 else: false
+    if (unsafe: if dir: rmdir(p.ptr()) else: unlink(p.ptr())) != 0: raise last_error(tr(f"cannot remove `{path}`", f"无法删除 `{path}`"))
+## Deletes a file, or a directory with everything in it. Does not follow symbolic links
+## zh: 删除文件，或者整个目录连同里面的全部内容。不会跟随符号链接
+fn remove_all(path: str) -> ()!:
+    let Some(o) = _stat(path, false) else: return
+    if o[0] == 1: for n in list_dir(path)?: remove_all(_path.join(path, n))?
+    remove(path)
+## Renames or moves; replaces the target when it exists
+## zh: 重命名或移动；目标已存在时覆盖它
+fn rename(from: str, to: str) -> ()!:
+    let (a, b) = (_c(from)?, _c(to)?)
+    if (unsafe: c_rename(a.ptr(), b.ptr())) != 0: raise last_error(tr(f"cannot rename `{from}` to `{to}`", f"无法把 `{from}` 重命名为 `{to}`"))
+## Copies the contents of a file
+## zh: 复制文件内容
+fn copy(from: str, to: str) -> ()!: write_bytes(to, read_bytes(from)?)
+
+## The temporary directory of the system
+## zh: 系统的临时目录
+fn temp_dir() -> str: os.env("TMPDIR") ?? "/tmp".copy()
+## Creates a new, empty temporary directory and returns its path. Call `remove_all` when you are done
+## zh: 创建一个新的空临时目录，返回它的路径。用完后请 `remove_all`
+fn make_temp_dir(prefix: str = "heng") -> str!:
+    for _ in 0..100:
+        let id = random.int(0..1 << 48)
+        let p = _path.join(temp_dir(), f"{prefix}-{id:012x}")
+        if make_dir(p).is_ok(): return p
+    raise tr("cannot create a temporary directory", "无法创建临时目录")

@@ -1,0 +1,11 @@
+struct Grid:
+    cells: List[int]
+    fn at(self, i: int) -> ref int: self.cells[i]
+    fn name(self) -> ref str: "grid"
+
+fn main():
+    var g = Grid([1, 2])
+    g[1] = 5  # error: E0310
+    g[1] += 5  # error: E0310
+    g.name() = "x"  # error: E0310
+    print(g)

@@ -1,0 +1,8 @@
+struct P:
+    name: str
+
+fn take(p: P) -> str:
+    p.name  # error: E0401
+
+fn main():
+    print(take(P("a")))

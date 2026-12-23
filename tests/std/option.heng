@@ -1,0 +1,65 @@
+fn half(n: int) -> int?: if n % 2 == 0: Some(n // 2) else: None
+fn check(n: int) -> int!: if n < 0: raise f"{n} 是负数" else: Ok(n)
+
+enum Fault:
+    Missing(name: str)
+    Broken
+impl Show for Fault:
+    fn show(self, mut f: Formatter): match self:
+        case Missing(n): f.write(f"没有 {n}")
+        case Broken: f.write("坏了")
+fn load(name: str) -> int!Fault:
+    if name.is_empty(): raise Fault.Broken
+    if name == "x": raise Fault.Missing(name.copy())
+    Ok(name.len())
+
+test "可选值：变换与组合":
+    assert Some(4).map(x => x + 1) == Some(5) and Some(8).and_then(half).and_then(half) == Some(2) and Some(6).and_then(half).and_then(half) == None and half(3).map(x => x * 2) == None
+    assert half(3).or_else(() => Some(0)) == Some(0) and half(4).or_else(() => Some(0)) == Some(2) and Some(3).filter(x => x > 5) == None and Some(7).filter(x => x > 5) == Some(7)
+    assert (half(3) ?? 9) == 9 and (half(4) ?? 9) == 2 and half(4).is_some() and half(3).is_none() and half(4).unwrap() == 2 and half(2).expect("应当有值") == 1
+    assert half(3).ok_or("奇数").unwrap_err().message() == "奇数" and half(4).ok_or("奇数")? == 2
+
+test "可选值：取走、替换与借用":
+    var a = Some("甲".copy())
+    assert a.take() == Some("甲") and a == None and a.take() == None
+    assert a.replace("乙") == None and a.replace("丙") == Some("乙") and a == Some("丙")
+    if let Some(s) = a.as_mut(): s += "丁"
+    assert a.as_ref().map(s => s.len()) == Some(6) and a == Some("丙丁")
+    if let Some(s) = mut a: s.clear()
+    assert a == Some("") and Some(Some(1)) != Some(None) and str(Some("a")) == "Some(\"a\")" and str(half(1)) == "None"
+    let xs = ["x"]
+    let first: str? = xs.first().copy()
+    assert first == Some("x") and Some(1) < Some(2) and None < Some(0)
+
+test "结果：变换与说明":
+    assert check(3)?.max(1) == 3 and check(3).is_ok() and check(-1).is_err() and check(3).ok() == Some(3) and check(-1).ok() == None and check(3).err().is_none()
+    assert check(3).map(x => x * 2).unwrap() == 6 and check(-1).map(x => x * 2).unwrap_err().message() == "-1 是负数" and check(5).expect("应当成功") == 5
+    assert check(-1).map_err(e => f"第一步：{e}").unwrap_err() == "第一步：-1 是负数" and str(check(-1).context("读取配置").unwrap_err()).replace(": ", "：") == "读取配置：-1 是负数" and check(1).context("读取配置")? == 1
+    assert str(check(1)) == "Ok(1)" and str(check(-1)).starts_with("Err(")
+
+test "结果：自己的错误类型":
+    assert load("ab").unwrap() == 2 and str(load("x").unwrap_err()) == "没有 x" and str(load("").unwrap_err()) == "坏了"
+    let kind = match load("x"):
+        case Ok(_): "成功"
+        case Err(Missing(n)): f"缺 {n}"
+        case Err(Broken): "坏"
+    assert kind == "缺 x"
+    # `?` 会把别的错误转换成 Error
+    let run = () -> int! => Ok(load("x")?)
+    assert run().unwrap_err().message() == "没有 x"
+
+test "闭包可以用掉它带走的值":
+    let name = "甲".copy()
+    let p = Some(1).map(own n => (n, name))
+    assert p == Some((1, "甲"))
+    let (a, b) = ("x".copy(), "y".copy())
+    assert half(3).map(own n => (n, a)) == None and half(4).and_then(own n => if n > 1: Some(b) else: None) == Some("y")
+    let spare = Some("备用".copy())
+    let none: str? = None
+    assert none.or_else(own () => spare) == Some("备用")
+    var log = ["a"]
+    let e = check(-1).map_err(own e =>
+        log.push(str(e))
+        log
+    )
+    assert e == Err(["a", "-1 是负数"])

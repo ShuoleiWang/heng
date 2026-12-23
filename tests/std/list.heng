@@ -1,0 +1,129 @@
+import std.random
+
+# 能数出还有几份的值：操作之后份数不对，就是漏了析构或析构了两次
+fn copies(s: Shared[int], n: int) -> List[(int, Shared[int])]: [(i, s.copy()) for i in 0..n]
+fn ids(xs: List[(int, Shared[int])]) -> List[int]: [x.0 for x in xs]
+
+test "增删":
+    let s = Shared(0)
+    var xs = copies(s, 6)
+    xs.insert(0, (10, s.copy()))
+    xs.insert(7, (11, s.copy()))
+    xs.insert(3, (12, s.copy()))
+    assert ids(xs) == [10, 0, 1, 12, 2, 3, 4, 5, 11] and s.count() == 10
+    assert xs.remove(0).0 == 10 and xs.remove(7).0 == 11 and xs.remove(2).0 == 12
+    assert ids(xs) == [0, 1, 2, 3, 4, 5] and s.count() == 7
+    assert xs.swap_remove(1).0 == 1 and xs.swap_remove(4).0 == 4
+    assert ids(xs) == [0, 5, 2, 3] and s.count() == 5
+    xs.truncate(10)
+    xs.truncate(3)
+    assert ids(xs) == [0, 5, 2] and s.count() == 4
+    assert xs.pop().unwrap().0 == 2 and xs.len() == 2
+    xs.append(copies(s, 3))
+    assert ids(xs) == [0, 5, 0, 1, 2] and s.count() == 6
+    xs.retain(x => x.0 % 2 == 0)
+    assert ids(xs) == [0, 0, 2] and s.count() == 4
+    xs.clear()
+    assert xs.is_empty() and xs.pop().is_none() and s.count() == 1
+
+test "增删：随机操作与逐个复制的写法一致":
+    var rng = random.Rng(7)
+    var xs: List[str] = []
+    var model: List[str] = []
+    for step in 0..4000:
+        let i = rng.int(0..model.len() + 1)
+        match rng.int(0..8):
+            case 0 | 1:
+                xs.insert(i, f"值{step}")
+                model = model[..i].copy() + [f"值{step}"] + model[i..]
+            case 2 if i < model.len():
+                assert xs.remove(i) == model[i]
+                model = model[..i].copy() + model[i + 1..]
+            case 3:
+                xs.push(f"{step}")
+                model = model + [f"{step}"]
+            case 4 if i > 0 and i < model.len():
+                xs.swap(i, 0)
+                model = [model[i].copy()] + model[1..i] + [model[0].copy()] + model[i + 1..]
+            case 5 if not model.is_empty():
+                assert xs.pop() == model.last().copy()
+                model = model[..-1].copy()
+            case 6 if step % 50 == 0:
+                xs.retain(x => x.len() % 3 != 0)
+                model = [x.copy() for x in model if x.len() % 3 != 0]
+            case _: pass
+        assert xs == model
+    assert model.len() > 50
+
+test "取元素":
+    var xs = [3, 1, 2]
+    assert xs.first() == Some(3) and xs.last() == Some(2) and xs.get(1) == Some(1)
+    assert xs.get(3).is_none() and xs.get(-1).is_none()
+    if let Some(x) = xs.get_mut(1): x = 7
+    assert xs.get_mut(9).is_none() and xs == [3, 7, 2]
+    let none: List[int] = []
+    assert none.first().is_none() and none.last().is_none() and none.is_empty()
+    assert xs.ptr() == xs.ptr_mut()
+    unsafe:
+        assert xs.get_unchecked(2) == 2
+        xs.get_unchecked_mut(2) = 5
+    assert xs == [3, 7, 5]
+
+test "填充与改变长度":
+    var xs = List.filled(3, "a")
+    xs.resize(5, "b")
+    assert xs == ["a", "a", "a", "b", "b"]
+    xs.resize(1, "c")
+    xs.reserve(100)
+    xs.extend_from(["x", "y"])
+    xs.extend(["p", "q"].iter().map(s => s.upper()))
+    assert xs == ["a", "x", "y", "P", "Q"]
+    assert [1, 2] + [3] == [1, 2, 3] and [0, 1] * 3 == [0, 1, 0, 1, 0, 1] and ([0] * 0).is_empty()
+    var ys = [1]
+    ys += [2, 3]
+    assert ys == [1, 2, 3] and List[int].with_capacity(9).len() == 0
+
+test "分块与窗口":
+    let xs = [1, 2, 3, 4, 5]
+    assert [c.sum() for c in xs.chunks(2).map(c => c.iter())] == [3, 7, 5]
+    assert [w.copy() for w in xs.windows(3)] == [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
+    assert xs.windows(6).count() == 0 and xs.chunks(9).count() == 1 and [0][..0].chunks(3).count() == 0
+
+test "次序":
+    var xs = [3, 1, 2, 3, 1]
+    assert xs.sorted() == [1, 1, 2, 3, 3] and xs.reversed() == [1, 3, 2, 1, 3]
+    xs.reverse()
+    assert xs == [1, 3, 2, 1, 3]
+    xs.sort()
+    xs.dedup()
+    assert xs == [1, 2, 3]
+    var names = ["b", "b", "a", "b", "b", "b"].iter().map(s => s.copy()).collect()
+    names.dedup()
+    assert names == ["b", "a", "b"]
+    assert [1, 2] < [1, 2, 0] and [2] > [1, 9] and [1, 2].cmp([1, 2]) == 0
+
+test "查找":
+    let xs = [1, 3, 3, 5]
+    assert xs.contains(3) and not xs.contains(4) and 5 in xs and 0 not in xs
+    assert xs.index_of(3) == Some(1) and xs.index_of(9) == None
+    assert [xs.lower_bound(x) for x in 0..=6] == [0, 0, 1, 1, 3, 3, 4]
+    assert xs.binary_search(5) == Some(3) and xs.binary_search(4) == None and xs[..0].binary_search(1) == None
+    assert xs.starts_with([1, 3]) and xs.starts_with([]) and not xs.starts_with([3]) and not xs.starts_with(xs + [7])
+
+test "排序：和 Python 一样稳定，任何长度都对":
+    var rng = random.Rng(3)
+    for n in [0, 1, 2, 3, 15, 16, 17, 31, 32, 33, 64, 100, 1000, 5000]:
+        for kinds in [2, 10, 1000000]:
+            var xs = [(rng.int(0..kinds), i) for i in 0..n]
+            let sum = xs.iter().map((k, _) => k).sum()
+            xs.sort_by(x => x.0)
+            for w in xs.windows(2): assert w[0] < w[1], f"n = {n}"
+            assert xs.iter().map((k, _) => k).sum() == sum and xs.iter().map((_, i) => i).to_set().len() == n
+            xs.sort_with((a, b) => b.0 - a.0)
+            for w in xs.windows(2): assert w[0].0 > w[1].0 or w[0].0 == w[1].0 and w[0].1 < w[1].1
+    var words = [f"{rng.int(0..500)}" for _ in 0..800]
+    words.sort()
+    for w in words.windows(2): assert w[0] <= w[1]
+    var floats = [2.5, float.nan(), -1.0, float.infinity(), -float.infinity(), 0.0]
+    floats.sort()
+    assert floats[..5] == [-float.infinity(), -1.0, 0.0, 2.5, float.infinity()] and floats[5].is_nan()

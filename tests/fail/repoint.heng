@@ -1,0 +1,23 @@
+# 让存着的借用指向别处时，新的来源也要活得够久
+fn cut[T](mut xs: List[T], f: fn(mut T)): for x in mut xs: f(mut x)
+
+fn main():
+    let text = "the cat sat".copy()
+    var views = [ref text]
+    var o = Some(ref text)
+    if true:
+        let t2 = "short".copy()
+        for v in mut views: v = ref t2  # error: E0403
+    print(views)
+    if true:
+        let t3 = "short".copy()
+        cut(mut views, (mut v) => v = ref t3)  # error: E0403
+    print(views)
+    if true:
+        let t4 = "short".copy()
+        if let Some(x) = mut o: x = ref t4  # error: E0403
+    print(o)
+    if true:
+        let t5 = "short".copy()
+        views.iter_mut().each(v => v = ref t5)  # error: E0403
+    print(views)

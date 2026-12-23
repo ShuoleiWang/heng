@@ -1,0 +1,39 @@
+# CSV 汇总：文本处理、分组、嵌套容器、格式化对齐、JSON 输出
+import std.json
+from std.json import ToJson
+struct Row:
+    city: str
+    month: int
+    sales: float
+struct Total:
+    city: str
+    sum: float
+    best: (int, float)
+impl ToJson for Total
+fn parse(line: str, no: int) -> Row!:
+    let f = line.split(",").map(s => s.trim()).collect()
+    if f.len() != 3: raise f"第 {no} 行：应有 3 列"
+    Ok(Row(f[0].copy(), int.parse(f[1])?, float.parse(f[2])?))
+fn load(text: str) -> List[Row]!: Ok([parse(l, i + 1)? for i, l in text.lines().enumerate().skip(1) if not l.trim().is_empty()])
+fn main() -> ()!:
+    let text = """
+        city,month,sales
+        北京,1,120.5
+        上海,1,98
+        北京,2,130
+        上海,2,101.25
+        广州,2,77
+        """
+    let rows = load(text)?
+    var by: Map[ref str, List[ref Row]] = {}
+    for r in rows: by.entry(r.city, []).push(ref r)
+    var totals = by.iter().map((city, rs) =>
+        let best = rs.iter().max_by(r => r.sales).unwrap()
+        Total(city.copy(), rs.iter().map(r => r.sales).sum(), (best.month, best.sales))
+    ).collect()
+    totals.sort_by(t => -t.sum)
+    print(f"{"城市":<8}{"合计":>10}{"最好的月份":>12}")
+    for t in totals: print(f"{t.city:<8}{t.sum:>10.2f}{t.best.0:>12}")
+    print(json.of(totals).pretty())
+    if let Err(e) = load("a,b,c\n北京,x,1"): print("错误：", e)
+    if let Err(e) = load("a,b,c\n北京,1"): print("错误：", e)

@@ -1,0 +1,84 @@
+## The operating system: command-line arguments, environment variables, the current directory and system errors.
+## zh: 操作系统：命令行参数、环境变量、当前目录和系统错误。
+from std.core.panic import tr
+from std.core.intrinsics import list_view
+
+extern fn rt_argc() -> int
+extern fn rt_argv(i: int) -> ptr[u8]
+extern fn rt_errno() -> int
+extern fn rt_strerror(e: i32, p: ptr[u8], cap: int) -> int
+extern fn rt_exit(code: i32) -> never
+extern fn rt_cpu_count() -> int
+extern fn strlen(p: ptr[u8]) -> int
+extern fn getenv(name: ptr[u8]) -> ptr[u8]
+extern fn setenv(name: ptr[u8], value: ptr[u8], replace: i32) -> i32
+extern fn unsetenv(name: ptr[u8]) -> i32
+extern fn getcwd(p: ptr[u8], cap: int) -> ptr[u8]
+extern fn chdir(path: ptr[u8]) -> i32
+extern fn getpid() -> i32
+
+## Text for a C function, with a 0 byte at the end. A 0 byte in the middle would cut it off, so it is rejected
+## zh: 给 C 函数用的文本：末尾带 0 字节。中间的 0 字节会截断它，所以不接受
+fn _c(s: str) -> str!:
+    if s.contains("\0"): raise tr("the text contains a zero byte, which the system does not accept", "文本里有 0 字节，系统不接受")
+    s + "\0"
+## Copies C text that ends in 0
+## zh: 复制一段以 0 结尾的 C 文本
+unsafe fn from_c(p: ptr[u8]) -> str: str.from_utf8_lossy(list_view(p, strlen(p)).copy())
+
+## The error code of the last system call that failed
+## zh: 最近一次失败的系统调用的错误码
+fn errno() -> int: unsafe: rt_errno()
+## Describes an error code
+## zh: 把错误码翻译成说明
+fn error_text(code: int) -> str:
+    var b = List[u8].filled(160, 0)
+    let n = unsafe: rt_strerror(code as i32, b._ptr, 160)
+    b.truncate(n)
+    str.from_utf8_lossy(b)
+## Makes an Error from the last system error: `cannot open a.txt: No such file or directory`
+## zh: 用最近的系统错误构造 Error：`无法打开 a.txt：文件或目录不存在`
+fn last_error(what: str) -> Error:
+    let e = error_text(errno())
+    Error(f"{what}{tr(": ", "：")}{e}")
+
+## The command-line arguments, without the program name
+## zh: 命令行参数，不含程序名
+fn args() -> List[str]: [unsafe: from_c(rt_argv(i)) for i in 1..(unsafe: rt_argc())]
+## The path of the program itself
+## zh: 程序自己的路径
+fn program() -> str: if (unsafe: rt_argc()) > 0: unsafe: from_c(rt_argv(0)) else: ""
+## Ends the program right away; 0 means success. Does not run destructors
+## zh: 立即结束程序；0 表示成功。不会运行析构
+fn exit(code: int) -> never: unsafe: rt_exit(code as i32)
+
+## Reads an environment variable
+## zh: 读环境变量
+fn env(name: str) -> str?:
+    let Ok(n) = _c(name) else: return None
+    unsafe:
+        let p = getenv(n.ptr())
+        if p.is_null(): None else: Some(from_c(p))
+## Changes an environment variable for this process and the child processes it starts later. The name cannot be empty or contain `=`
+## zh: 修改环境变量，影响本进程和之后启动的子进程。名字不能为空，也不能含 `=`
+@track_caller
+fn set_env(name: str, value: str):
+    let ok = if let (Ok(n), Ok(v)) = (_c(name), _c(value)): (unsafe: setenv(n.ptr(), v.ptr(), 1)) == 0 else: false
+    if not ok: panic(tr(f"cannot set the environment variable `{name}`", f"无法设置环境变量 `{name}`"))
+fn unset_env(name: str):
+    if let Ok(n) = _c(name): _ = unsafe: unsetenv(n.ptr())
+
+## The current working directory
+## zh: 当前工作目录
+fn cwd() -> str!:
+    var b = List[u8].filled(4096, 0)
+    let p = unsafe: getcwd(b._ptr, 4096)
+    if p.is_null(): raise last_error(tr("cannot get the current directory", "无法取得当前目录"))
+    Ok(unsafe: from_c(p))
+fn set_cwd(path: str) -> ()!:
+    let p = _c(path)?
+    if (unsafe: chdir(p.ptr())) != 0: raise last_error(tr(f"cannot enter `{path}`", f"无法进入 `{path}`"))
+fn pid() -> int: (unsafe: getpid()) as int
+## How many threads can run at the same time
+## zh: 可以同时运行的线程数
+fn cpu_count() -> int: unsafe: rt_cpu_count()

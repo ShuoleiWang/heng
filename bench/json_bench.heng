@@ -1,0 +1,24 @@
+# JSON：解析成有类型的结构体，统计，再写回去。只和 Python 比（C++ 与 Rust 的标准库没有 JSON）
+import std.fs
+import std.json
+import std.os
+from std.json import ToJson, FromJson
+
+struct User:
+    id: int
+    name: str
+    email: str
+    score: float
+    tags: List[str]
+    active: bool
+
+impl ToJson for User
+impl FromJson for User
+
+fn main() -> ()!:
+    let text = fs.read(os.args()[0])?
+    let users = json.decode[List[User]](text)?
+    let total = users.iter().filter(u => u.active).map(u => u.score).fold(0.0, (a, b) => a + b)
+    let out = json.encode(users)
+    print(users.len(), users.iter().map(u => u.tags.len()).sum(), f"{total:.2f}")
+    print(json.decode[List[User]](out)? == users)

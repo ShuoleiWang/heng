@@ -1,0 +1,542 @@
+## Text, always valid UTF-8. Literals, slices and strings on the heap all have the same type.
+## zh: 字符串：总是有效的 UTF-8。字面量、切片、堆上的字符串都是同一个类型。
+@nonnull
+struct str:
+    _ptr: ptr[u8]
+    _len: int
+    _cap: int
+
+    fn new() -> Self: Self(ptr[u8].dangling(), 0, 0)
+    fn with_capacity(n: int) -> Self:
+        if n <= 0: return Self(ptr[u8].dangling(), 0, 0)
+        Self(alloc[u8](n), 0, n)
+    ## Makes a string from bytes; an error when they are not valid UTF-8
+    ## zh: 由字节构造；不是有效 UTF-8 时返回错误
+    fn from_utf8(own bytes: List[u8]) -> str!:
+        let bad = _utf8_error(bytes._ptr, bytes._len)
+        if bad >= 0: raise tr(f"invalid UTF-8 at byte {bad}", f"第 {bad} 个字节处不是有效的 UTF-8")
+        Ok(unsafe: str.from_utf8_unchecked(bytes))
+    ## Makes a string from bytes, replacing invalid parts with �
+    ## zh: 由字节构造，无效的部分替换成 �
+    fn from_utf8_lossy(own bytes: List[u8]) -> str:
+        var at = _utf8_error(bytes._ptr, bytes._len)
+        if at < 0: return unsafe: str.from_utf8_unchecked(bytes)
+        var out = str.with_capacity(bytes._len + 8)
+        var from = 0
+        while at >= 0:
+            unsafe: out.push_str(str_view(bytes._ptr + from, at))
+            out.push('\u{FFFD}')
+            from += at + 1
+            while from < bytes._len and bytes[from] & 0xC0 == 0x80: from += 1
+            at = unsafe: _utf8_error(bytes._ptr + from, bytes._len - from)
+        unsafe: out.push_str(str_view(bytes._ptr + from, bytes._len - from))
+        out
+    unsafe fn from_utf8_unchecked(own bytes: List[u8]) -> str:
+        let s = Self(bytes._ptr, bytes._len, bytes._cap)
+        forget(bytes)
+        s
+
+    ## The number of bytes, in O(1). For the number of characters, use `s.chars().len()`.
+    ## zh: 字节数（O(1)）。字符数用 `s.chars().len()`。
+    fn len(self) -> int: self._len
+    fn is_empty(self) -> bool: self._len == 0
+    ## The address of the first byte, for a C function to read. There is no `\0` at the end: pass the length too, or use `c_str`
+    ## zh: 第一个字节的地址，交给 C 函数读取。末尾没有 `\0`：长度要一起传，或者改用 `c_str`
+    fn ptr(self) -> ptr[u8]: self._ptr
+    ## A copy as a C string (ending in `\0`). Keep it until the C function is done with it: `let p = path.c_str()?`, then pass `p.ptr()`
+    ## zh: 复制成 C 的字符串（以 `\0` 结尾）；C 函数用完之前要留着它：`let p = path.c_str()?`，再传 `p.ptr()`
+    fn c_str(self) -> List[u8]!:
+        if self.bytes().contains(0): raise tr("the text contains `\\0`, so C would only see the part before it", "文本里含有 `\\0`，C 函数只能看到它之前的部分")
+        var out = List[u8].with_capacity(self._len + 1)
+        out += self.bytes()
+        out.push(0)
+        Ok(out)
+    ## Copies a string returned by a C function (ending in `\0`); an error when it is not valid UTF-8
+    ## zh: 复制 C 函数返回的、以 `\0` 结尾的字符串；不是有效 UTF-8 时返回错误
+    unsafe fn from_c(p: ptr[u8]) -> str!:
+        if p.is_null(): raise tr("the C string is null", "C 字符串是空指针")
+        var n = 0
+        while (p + n).read() != 0: n += 1
+        str.from_utf8(list_view(p, n).copy())
+    ## Borrows it as a list of bytes, without a copy
+    ## zh: 借用为字节列表（零拷贝）
+    fn bytes(self) -> ref List[u8]: unsafe: list_view(self._ptr, self._len)
+    ## Turns it into an owned list of bytes, without a copy
+    ## zh: 转为拥有的字节列表（不拷贝）
+    fn into_bytes(own self) -> List[u8]:
+        let r = List[u8]._raw(self._ptr, self._len, self._cap)
+        forget(self)
+        r
+
+    @track_caller
+    fn at(self, i: int) -> u8:
+        if i as u64 >= self._len as u64: index_panic(i, self._len)
+        unsafe: (self._ptr + i).read()
+    @track_caller
+    fn at_end(self, k: int) -> u8:
+        if (k -% 1) as u64 >= self._len as u64: index_panic(-k, self._len)
+        unsafe: (self._ptr + (self._len -% k)).read()
+    ## A slice by byte positions, without a copy; both must be on a character boundary
+    ## zh: 按字节位置切片（零拷贝）；必须落在字符边界上
+    @track_caller
+    fn slice(self, lo: int, hi: int) -> ref Self:
+        let hi = if hi == 9223372036854775807: self._len else: hi
+        if lo < 0 or hi > self._len or lo > hi: slice_panic(lo, hi, self._len)
+        if not self.is_boundary(lo): _boundary_panic(lo)
+        if not self.is_boundary(hi): _boundary_panic(hi)
+        unsafe: str_view(self._ptr + lo, hi - lo)
+    ## `s[-2..]` and `s[..-1]`: `back` says which end counts from the back, 1 for the left and 2 for the right
+    ## zh: `s[-2..]`、`s[..-1]`：`back` 说明哪一头从末尾数起，1 是左边，2 是右边
+    @track_caller
+    fn slice_end(self, lo: int, hi: int, back: int) -> ref Self: self.slice(from_end(lo, back & 1, self._len), from_end(hi, back & 2, self._len))
+    ## Whether position i is a character boundary
+    ## zh: 位置 i 是否是字符边界
+    fn is_boundary(self, i: int) -> bool:
+        if i == 0 or i == self._len: return true
+        if i as u64 > self._len as u64: return false
+        (unsafe: (self._ptr + i).read()) & 0xC0 != 0x80
+
+    ## Iterates over the characters; the same as `for c in s`
+    ## zh: 按字符遍历；`for c in s` 与之相同
+    fn chars(self) -> Chars: Chars._new(self._ptr, self._len)
+    fn iter(self) -> Chars: Chars._new(self._ptr, self._len)
+    ## Also gives the byte position of each character
+    ## zh: 同时给出每个字符的字节位置
+    fn char_indices(self) -> CharIndices: CharIndices._new(self.chars())
+
+    fn reserve(mut self, n: int):
+        if self._len + n > self._cap: self._grow(self._len + n)
+    fn _grow(mut self, need: int):
+        var cap = if self._cap * 2 > need: self._cap * 2 else: need
+        if cap < 16: cap = 16
+        if self._cap > 0: self._ptr = unsafe: resize_mem(self._ptr, cap)
+        else:
+            let p = alloc[u8](cap)
+            unsafe: copy_mem(p, self._ptr, self._len)
+            self._ptr = p
+        self._cap = cap
+    ## Appends a character
+    ## zh: 在末尾加一个字符
+    fn push(mut self, c: char):
+        let n = c as int
+        if n < 0x80: self._byte(n as u8)
+        elif n < 0x800:
+            self._byte((0xC0 | n >> 6) as u8)
+            self._byte((0x80 | n & 0x3F) as u8)
+        elif n < 0x10000:
+            self._byte((0xE0 | n >> 12) as u8)
+            self._byte((0x80 | n >> 6 & 0x3F) as u8)
+            self._byte((0x80 | n & 0x3F) as u8)
+        else:
+            self._byte((0xF0 | n >> 18) as u8)
+            self._byte((0x80 | n >> 12 & 0x3F) as u8)
+            self._byte((0x80 | n >> 6 & 0x3F) as u8)
+            self._byte((0x80 | n & 0x3F) as u8)
+    fn _byte(mut self, b: u8):
+        if self._len >= self._cap: self._grow(self._len + 1)
+        unsafe: (self._ptr + self._len).write(b)
+        self._len +%= 1
+    ## Appends a string; the same as `s += t`
+    ## zh: 在末尾加一段字符串；与 `s += t` 相同
+    fn push_str(mut self, s: str):
+        self.reserve(s._len)
+        unsafe: copy_mem(self._ptr + self._len, s._ptr, s._len)
+        self._len +%= s._len
+    ## Takes the last character
+    ## zh: 取走最后一个字符
+    fn pop(mut self) -> char?:
+        if self._len == 0: return None
+        var i = self._len - 1
+        while i > 0 and not self.is_boundary(i): i -= 1
+        let c = self[i..].chars().next()
+        self._len = i
+        c
+    fn clear(mut self): self.truncate(0)
+    @track_caller
+    fn truncate(mut self, n: int):
+        if n >= self._len: return
+        if not self.is_boundary(n): _boundary_panic(n)
+        if self._cap == 0: self._grow(self._len)
+        self._len = n
+    @track_caller
+    fn insert(mut self, i: int, s: str):
+        if not self.is_boundary(i): _boundary_panic(i)
+        self.reserve(s._len)
+        unsafe:
+            move_mem(self._ptr + i + s._len, self._ptr + i, self._len - i)
+            copy_mem(self._ptr + i, s._ptr, s._len)
+        self._len += s._len
+
+    fn contains[P: Pattern](self, p: P) -> bool: p.find_in(self, 0) >= 0
+    ## The byte position of the first occurrence
+    ## zh: 第一次出现的字节位置
+    fn find[P: Pattern](self, p: P) -> int?:
+        let i = p.find_in(self, 0)
+        if i < 0: None else: Some(i)
+    ## The byte position of the last occurrence
+    ## zh: 最后一次出现的字节位置
+    fn rfind[P: Pattern](self, p: P) -> int?:
+        let i = p.rfind_in(self)
+        if i < 0: None else: Some(i)
+    fn count[P: Pattern](self, p: P) -> int:
+        var (n, i) = (0, p.find_in(self, 0))
+        while i >= 0:
+            n += 1
+            i = p.find_in(self, i + (if p.size() > 0: p.size() else: 1))
+        n
+    fn starts_with[P: Pattern](self, p: P) -> bool: p.is_prefix(self)
+    fn ends_with[P: Pattern](self, p: P) -> bool: p.is_suffix(self)
+    ## Removes a prefix; None when the text does not start with it
+    ## zh: 去掉前缀；没有这个前缀时返回 None
+    fn strip_prefix[P: Pattern](self, p: P) -> ref str?: if p.is_prefix(self): Some(ref self[p.size()..]) else: None
+    fn strip_suffix[P: Pattern](self, p: P) -> ref str?: if p.is_suffix(self): Some(ref self[..self._len - p.size()]) else: None
+    ## Without surrounding whitespace, and without a copy
+    ## zh: 去掉首尾空白（零拷贝）
+    fn trim(self) -> ref str: self.trim_start().trim_end()
+    fn trim_start(self) -> ref str:
+        var i = 0
+        while i < self._len:
+            let n = _space_at(self, i)
+            if n == 0: break
+            i += n
+        self[i..]
+    fn trim_end(self) -> ref str:
+        var i = self._len
+        while i > 0:
+            # 退到最后一个字符的开头
+            var k = i - 1
+            while self[k] & 0xC0 == 0x80: k -= 1
+            if _space_at(self, k) == 0: break
+            i = k
+        self[..i]
+    ## Removes the given characters from both ends
+    ## zh: 去掉首尾指定的字符
+    fn trim_chars(self, set: str) -> ref(self) str:
+        var (a, b) = (0, self._len)
+        for i, c in self.char_indices():
+            if not set.contains(c): break
+            a = i + c.len_utf8()
+        while b > a:
+            # 退到最后一个字符的开头
+            var k = b - 1
+            while self[k] & 0xC0 == 0x80: k -= 1
+            if not set.contains(self[k..b]): break
+            b = k
+        self[a..b]
+    ## Splits at a separator; every part is a slice without a copy
+    ## zh: 按分隔符切开，每一段都是零拷贝的切片
+    fn split[P: Pattern](self, sep: P) -> ref(self, sep) Split[P]: Split[P]._new(self, sep)
+    ## Splits in two at the first separator
+    ## zh: 在第一个分隔符处切成两半
+    fn split_once[P: Pattern](self, sep: P) -> (ref(self) str, ref str)?:
+        let i = sep.find_in(self, 0)
+        if i < 0: return None
+        Some((ref self[..i], ref self[i + sep.size()..]))
+    ## Splits at whitespace, ignoring runs of it
+    ## zh: 按空白切开，忽略连续空白
+    fn words(self) -> Words: Words._new(self)
+    ## Splits into lines, without the line breaks
+    ## zh: 按行切开，不含换行符
+    fn lines(self) -> Lines: Lines._new(self)
+
+    fn replace[P: Pattern](self, from: P, to: str) -> str:
+        var out = str.with_capacity(self._len)
+        var at = 0
+        var i = from.find_in(self, 0)
+        if from.size() == 0: return self.copy()
+        while i >= 0:
+            out.push_str(self[at..i])
+            out.push_str(to)
+            at = i + from.size()
+            i = from.find_in(self, at)
+        out.push_str(self[at..])
+        out
+    fn upper(self) -> str:
+        var out = str.with_capacity(self._len)
+        for c in self: out.push(c.upper())
+        out
+    fn lower(self) -> str:
+        var out = str.with_capacity(self._len)
+        for c in self: out.push(c.lower())
+        out
+    fn repeat(self, n: int) -> str:
+        var out = str.with_capacity(self._len * n)
+        for _ in 0..n: out.push_str(self)
+        out
+    fn reversed(self) -> str:
+        var out = str.with_capacity(self._len)
+        for c in self.chars().collect().rev(): out.push(c)
+        out
+
+## How many bytes the whitespace character at position i takes, or 0 when it is none. i may be in the middle of a character
+## zh: 从位置 i 开始的空白字符占几个字节，不是空白时为 0。i 可以落在字符中间
+fn _space_at(s: str, i: int) -> int:
+    let b = s[i]
+    if b < 0x80: return (b == ' ' or b >= 9 and b <= 13) as int
+    # 多字节的空白字符都以这几个字节开头
+    if b == 0xC2 or b >= 0xE1 and b <= 0xE3: _wide_space(s, i) else: 0
+fn _wide_space(s: str, i: int) -> int:
+    let c = (unsafe: str_view(s._ptr + i, s._len - i)).chars().next().unwrap()
+    if c.is_space(): c.len_utf8() else: 0
+@track_caller
+fn _boundary_panic(i: int) -> never: panic(tr(f"byte {i} is not a character boundary", f"第 {i} 个字节不在字符边界上"))
+extern fn rt_utf8_error(p: ptr[u8], n: int) -> int
+fn _utf8_error(p: ptr[u8], n: int) -> int: unsafe: rt_utf8_error(p, n)
+
+impl List[u8]:
+    fn _raw(p: ptr[u8], n: int, cap: int) -> Self: Self(p, n, cap)
+
+impl Drop for str:
+    fn drop(mut self):
+        if self._cap > 0: unsafe: dealloc(self._ptr)
+impl Copy for str:
+    fn copy(self) -> Self:
+        if self._len == 0: return str.new()
+        var r = str.with_capacity(self._len)
+        unsafe: copy_mem(r._ptr, self._ptr, self._len)
+        r._len = self._len
+        r
+impl Show for str:
+    fn show(self, mut f: Formatter): if f._quote: f._quoted(self, '"') else: f.write(self)
+impl Eq for str:
+    fn eq(self, other: Self) -> bool: self._len == other._len and (unsafe: memcmp(self._ptr, other._ptr, self._len)) == 0
+impl Ord for str:
+    fn cmp(self, other: Self) -> int:
+        let n = if self._len < other._len: self._len else: other._len
+        let c = unsafe: memcmp(self._ptr, other._ptr, n)
+        if c != 0: int(c) else: self._len - other._len
+impl Hash for str:
+    fn hash(self, mut h: Hasher): h.bytes(self)
+impl Add for str:
+    fn add(self, other: Self) -> Self:
+        var r = str.with_capacity(self._len + other._len)
+        r.push_str(self)
+        r.push_str(other)
+        r
+impl AddAssign for str:
+    fn add_assign(mut self, other: Self): self.push_str(other)
+impl Mul[int, str] for str:
+    ## `"-" * 20`
+    ## zh: `"-" * 20`
+    fn mul(self, n: int) -> str: self.repeat(n)
+
+impl List[str]:
+    ## Joins without a separator
+    ## zh: 直接拼接
+    fn concat(self) -> str:
+        var r = str.with_capacity(self.iter().map(s => s.len()).sum())
+        for s in self: r.push_str(s)
+        r
+
+# ---------------------------------------------------------------- 查找模式：字符串或字符
+
+trait Pattern:
+    ## The first position from byte `from` on, or -1
+    ## zh: 从字节 from 开始第一次出现的位置，没有则为 -1
+    fn find_in(self, s: str, from: int) -> int
+    fn rfind_in(self, s: str) -> int
+    fn is_prefix(self, s: str) -> bool
+    fn is_suffix(self, s: str) -> bool
+    ## The number of bytes matched
+    ## zh: 匹配的字节数
+    fn size(self) -> int
+
+extern fn memmem(p: ptr[u8], n: int, q: ptr[u8], m: int) -> ptr[u8]
+
+impl Pattern for str:
+    fn find_in(self, s: str, from: int) -> int:
+        if from > s._len: return -1
+        if self._len == 0: return from
+        unsafe:
+            let p = memmem(s._ptr + from, s._len - from, self._ptr, self._len)
+            if p.is_null(): -1 else: p as int - s._ptr as int
+    fn rfind_in(self, s: str) -> int:
+        var i = s._len - self._len
+        while i >= 0:
+            unsafe: if memcmp(s._ptr + i, self._ptr, self._len) == 0: return i
+            i -= 1
+        -1
+    fn is_prefix(self, s: str) -> bool: s._len >= self._len and (unsafe: memcmp(s._ptr, self._ptr, self._len)) == 0
+    fn is_suffix(self, s: str) -> bool: s._len >= self._len and (unsafe: memcmp(s._ptr + (s._len - self._len), self._ptr, self._len)) == 0
+    fn size(self) -> int: self._len
+
+## The UTF-8 encoding of c in one integer, with the bytes in memory order; serves as a short string on the stack
+## zh: c 的 UTF-8 编码放进一个整数，字节顺序与内存里一致；用来在栈上当作短字符串
+fn _utf8(c: char) -> u32:
+    let n = c as int
+    let b = if n < 0x80: n
+        elif n < 0x800: 0x80C0 | n >> 6 | (n & 0x3F) << 8
+        elif n < 0x10000: 0x8080E0 | n >> 12 | (n >> 6 & 0x3F) << 8 | (n & 0x3F) << 16
+        else: 0x808080F0 | n >> 18 | (n >> 12 & 0x3F) << 8 | (n >> 6 & 0x3F) << 16 | (n & 0x3F) << 24
+    b as u32
+
+impl Pattern for char:
+    fn find_in(self, s: str, from: int) -> int:
+        if from > s._len: return -1
+        let n = self as int
+        if n < 0x80:
+            unsafe:
+                let p = memchr(s._ptr + from, n as i32, s._len - from)
+                return if p.is_null(): -1 else: p as int - s._ptr as int
+        var b = _utf8(self)
+        unsafe: str_view(addr_of(mut b) as ptr[u8], self.len_utf8()).find_in(s, from)
+    fn rfind_in(self, s: str) -> int:
+        var b = _utf8(self)
+        unsafe: str_view(addr_of(mut b) as ptr[u8], self.len_utf8()).rfind_in(s)
+    fn is_prefix(self, s: str) -> bool: s.chars().next() == Some(self)
+    fn is_suffix(self, s: str) -> bool:
+        var b = _utf8(self)
+        unsafe: str_view(addr_of(mut b) as ptr[u8], self.len_utf8()).is_suffix(s)
+    fn size(self) -> int: self.len_utf8()
+
+# ---------------------------------------------------------------- 迭代器
+
+@view
+@unique
+struct Chars:
+    _p: ptr[u8]
+    _n: int
+    fn _new(p: ptr[u8], n: int) -> Self: Self(p, n)
+    ## The number of characters left
+    ## zh: 剩余的字符数
+    fn len(self) -> int:
+        var k = 0
+        for i in 0..self._n: k +%= ((unsafe: (self._p + i).read()) & 0xC0 != 0x80) as int
+        k
+impl Iterator[char] for Chars:
+    fn next(mut self) -> char?:
+        if self._n == 0: return None
+        unsafe:
+            let p = self._p
+            let a = p.read() as int
+            var (c, k) = (a, 1)
+            if a >= 0x80:
+                let b = (p + 1).read() as int & 0x3F
+                if a < 0xE0: (c, k) = ((a & 0x1F) << 6 | b, 2)
+                else:
+                    let d = (p + 2).read() as int & 0x3F
+                    if a < 0xF0: (c, k) = ((a & 0x0F) << 12 | b << 6 | d, 3)
+                    else: (c, k) = ((a & 0x07) << 18 | b << 12 | d << 6 | ((p + 3).read() as int & 0x3F), 4)
+            self._p = p + k
+            self._n -%= k
+            Some(c as char)
+    fn size_hint(self) -> int: (self._n + 3) // 4
+
+@unique
+struct CharIndices:
+    _it: Chars
+    _total: int
+    fn _new(own it: Chars) -> Self: Self(_total=it._n, _it=it)
+impl Iterator[(int, char)] for CharIndices:
+    fn next(mut self) -> (int, char)?:
+        let at = self._total - self._it._n
+        if let Some(c) = self._it.next(): Some((at, c)) else: None
+
+@unique
+struct Split[P]:
+    _s: ref str
+    _sep: ref P
+    _done: bool
+    fn _new(s: str, sep: P) -> ref(s, sep) Self: Self(s, sep, false)
+impl[P: Pattern] Iterator[ref str] for Split[P]:
+    fn next(mut self) -> ref str?:
+        if self._done: return None
+        let s = self._s
+        let n = self._sep.size()
+        # 空分隔符：逐字符切开
+        let i = if n > 0: self._sep.find_in(s, 0) elif s.is_empty(): -1 else: _char_len(s[0])
+        unsafe:
+            if i < 0 or i >= s._len and n == 0:
+                self._done = true
+                return Some(str_view(s._ptr, s._len))
+            self._s = str_view(s._ptr + i + n, s._len - i - n)
+            Some(str_view(s._ptr, i))
+fn _char_len(b: u8) -> int: if b < 0x80: 1 elif b < 0xE0: 2 elif b < 0xF0: 3 else: 4
+
+@unique
+struct Words:
+    _s: ref str
+    fn _new(s: str) -> Self: Self(s)
+impl Iterator[ref str] for Words:
+    fn next(mut self) -> ref str?:
+        let s = self._s
+        var a = 0
+        while a < s._len:
+            let n = _space_at(s, a)
+            if n == 0: break
+            a += n
+        if a == s._len: return None
+        var b = a
+        while b < s._len and _space_at(s, b) == 0: b += 1
+        unsafe:
+            self._s = str_view(s._ptr + b, s._len - b)
+            Some(str_view(s._ptr + a, b - a))
+
+@unique
+struct Lines:
+    _s: ref str
+    fn _new(s: str) -> Self: Self(s)
+impl Iterator[ref str] for Lines:
+    fn next(mut self) -> ref str?:
+        let s = self._s
+        if s._len == 0: return None
+        let i = '\n'.find_in(s, 0)
+        let end = if i < 0: s._len else: i
+        let rest = if i < 0: s._len else: i + 1
+        let cut = if end > 0 and s[end - 1] == '\r': end - 1 else: end
+        unsafe:
+            self._s = str_view(s._ptr + rest, s._len - rest)
+            Some(str_view(s._ptr, cut))
+
+# ---------------------------------------------------------------- 字符
+
+extern fn iswalpha(c: i32) -> i32
+extern fn iswupper(c: i32) -> i32
+extern fn iswlower(c: i32) -> i32
+extern fn towupper(c: i32) -> i32
+extern fn towlower(c: i32) -> i32
+
+impl char:
+    ## The Unicode code point
+    ## zh: Unicode 码点
+    fn code(self) -> int: self as int
+    fn len_utf8(self) -> int:
+        let n = self as int
+        if n < 0x80: 1 elif n < 0x800: 2 elif n < 0x10000: 3 else: 4
+    fn is_ascii(self) -> bool: self as int < 0x80
+    fn is_digit(self) -> bool: self >= '0' and self <= '9'
+    fn is_alpha(self) -> bool:
+        let n = self as int
+        if n < 0x80: (n | 32) >= 97 and (n | 32) <= 122 else: (unsafe: iswalpha(n as i32)) != 0
+    fn is_alnum(self) -> bool: self.is_digit() or self.is_alpha()
+    fn is_space(self) -> bool:
+        let n = self as int
+        if n < 0x80: return n == 32 or n >= 9 and n <= 13
+        n == 0x85 or n == 0xA0 or n == 0x3000 or n >= 0x2000 and n <= 0x200A or n == 0x2028 or n == 0x2029 or n == 0x202F or n == 0x205F or n == 0x1680
+    fn is_upper(self) -> bool: if self.is_ascii(): self >= 'A' and self <= 'Z' else: (unsafe: iswupper(self as i32)) != 0
+    fn is_lower(self) -> bool: if self.is_ascii(): self >= 'a' and self <= 'z' else: (unsafe: iswlower(self as i32)) != 0
+    fn upper(self) -> char:
+        if self.is_ascii(): return if self.is_lower(): (self as u8 - 32) as char else: self
+        unsafe: int(towupper(self as i32)) as char
+    fn lower(self) -> char:
+        if self.is_ascii(): return if self.is_upper(): (self as u8 + 32) as char else: self
+        unsafe: int(towlower(self as i32)) as char
+    ## The value as a digit in some base, for example `'f'.to_digit(16) == Some(15)`
+    ## zh: 作为某进制的数字，例如 `'f'.to_digit(16) == Some(15)`
+    fn to_digit(self, base: int = 10) -> int?:
+        let n = self as int
+        let d = if n >= 48 and n <= 57: n - 48 elif (n | 32) >= 97 and (n | 32) <= 122: (n | 32) - 87 else: 99
+        if d < base: Some(d) else: None
+
+impl Show for char:
+    fn show(self, mut f: Formatter):
+        if f._quote: f._quoted(str(self), '\'')
+        else: f.push(self)
+impl Eq for char:
+    fn eq(self, other: Self) -> bool: self == other
+impl Ord for char:
+    fn cmp(self, other: Self) -> int: self as int - other as int
+impl Hash for char:
+    fn hash(self, mut h: Hasher): h.int(self as u64)
+impl Copy for char:
+    fn copy(self) -> Self: self

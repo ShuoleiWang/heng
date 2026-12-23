@@ -1,0 +1,52 @@
+# 事件模拟：dyn、闭包字段、随机数、统计
+import std.random
+from std.collections import Heap
+
+trait Entity:
+    fn tick(mut self, now: int) -> int?
+    fn report(self) -> str
+struct Sensor:
+    name: str
+    every: int
+    readings: List[float]
+    sample: fn(int) -> float
+impl Entity for Sensor:
+    fn tick(mut self, now: int) -> int?:
+        self.readings.push((self.sample)(now))
+        if self.readings.len() < 4: Some(now + self.every) else: None
+    fn report(self) -> str:
+        let n = self.readings.len()
+        let mean = self.readings.iter().sum() / n
+        f"{self.name}: n={n} mean={mean:.2f} max={self.readings.iter().max() ?? 0.0:.2f}"
+struct Timer:
+    left: int
+impl Entity for Timer:
+    fn tick(mut self, now: int) -> int?:
+        self.left -= 1
+        if self.left > 0: Some(now + 5) else: None
+    fn report(self) -> str: f"timer left={self.left}"
+struct World:
+    things: List[dyn Entity]
+    queue: Heap[(int, int)]
+    log: List[(int, int)]
+    fn add(mut self, own e: dyn Entity):
+        self.things.push(e)
+        self.queue.push((0, self.things.len() - 1))
+    fn run(mut self):
+        while let Some((t, i)) = self.queue.pop():
+            self.log.push((t, i))
+            if let Some(next) = self.things[i].tick(t): self.queue.push((next, i))
+fn main():
+    let scale = 0.5
+    var w = World([], Heap(), [])
+    w.add(Sensor("温度", 3, [], own t => 20.0 + t as float * scale) as dyn Entity)
+    w.add(Timer(3) as dyn Entity)
+    w.add(Sensor("湿度", 2, [], t => (t * 7 % 10) as float) as dyn Entity)
+    w.run()
+    for t in w.things: print(t.report())
+    print(w.log)
+    var r = random.Rng(42)
+    let rolls = [r.int(1..=6) for _ in 0..600]
+    var hist = List.filled(7, 0)
+    for x in rolls: hist[x] += 1
+    assert hist[1..].iter().all(n => n > 60 and n < 140)

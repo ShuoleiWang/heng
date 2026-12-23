@@ -1,0 +1,247 @@
+## Time: durations, timing, dates and times.
+##
+##     let t = time.start()
+##     work()
+##     print(f"took {t.elapsed()}")
+## zh: 时间：时长、计时、日期与时间。
+##
+##     let t = time.start()
+##     work()
+##     print(f"用了 {t.elapsed()}")
+from std.core.panic import tr
+
+extern fn rt_clock(realtime: i32) -> int
+extern fn rt_sleep(ns: int)
+extern fn rt_local_offset(unix_s: int) -> int
+
+# ---------------------------------------------------------------- 时长
+
+## A length of time in nanoseconds. Made with `time.seconds(1.5)`, `time.millis(20)` and so on, so the unit is always written out
+## zh: 一段时间，精确到纳秒。用 `time.seconds(1.5)`、`time.millis(20)` 创建，单位总是写明的
+struct Duration:
+    _ns: int
+    fn of_nanos(ns: int) -> Self: Self(ns)
+    fn seconds(self) -> float: self._ns / 1000000000
+    fn millis(self) -> float: self._ns / 1000000
+    fn micros(self) -> float: self._ns / 1000
+    fn nanos(self) -> int: self._ns
+fn seconds(x: float) -> Duration: Duration.of_nanos(int((x * 1000000000.0).round()))
+fn millis(x: float) -> Duration: Duration.of_nanos(int((x * 1000000.0).round()))
+fn micros(x: float) -> Duration: Duration.of_nanos(int((x * 1000.0).round()))
+fn nanos(x: int) -> Duration: Duration.of_nanos(x)
+fn minutes(x: float) -> Duration: seconds(x * 60.0)
+fn hours(x: float) -> Duration: seconds(x * 3600.0)
+fn days(x: float) -> Duration: seconds(x * 86400.0)
+
+impl Show for Duration:
+    fn show(self, mut f: Formatter):
+        let n = self._ns
+        if n < 0:
+            f.write("-")
+            Duration.of_nanos(-n).show(mut f)
+            return
+        if n < 1000: f.write(f"{n}ns")
+        elif n < 1000000: f.write(f"{n / 1000:.2f}µs")
+        elif n < 1000000000: f.write(f"{n / 1000000:.2f}ms")
+        elif n < 60000000000: f.write(f"{n / 1000000000:.2f}s")
+        else:
+            let s = n // 1000000000
+            if s >= 3600: f.write(f"{s // 3600}h{s // 60 % 60:02}m{s % 60:02}s") else: f.write(f"{s // 60}m{s % 60:02}s")
+impl Add for Duration:
+    fn add(self, other: Self) -> Self: Self(self._ns + other._ns)
+impl Sub for Duration:
+    fn sub(self, other: Self) -> Self: Self(self._ns - other._ns)
+impl Mul[int, Duration] for Duration:
+    fn mul(self, n: int) -> Self: Self(self._ns * n)
+
+## Pauses the program for a while: `time.sleep(time.millis(100))`
+## zh: 程序停在这里一段时间：`time.sleep(time.millis(100))`
+fn sleep(d: Duration): if d._ns > 0: unsafe: rt_sleep(d._ns)
+
+# ---------------------------------------------------------------- 计时
+
+## A moment on the monotonic clock, only for measuring durations
+## zh: 单调时钟上的一个时刻，只用来计算时长
+struct Instant:
+    _ns: int
+    fn now() -> Self: Self(unsafe: rt_clock(0))
+    ## From this moment to now
+    ## zh: 从这个时刻到现在
+    fn elapsed(self) -> Duration: Duration.of_nanos((unsafe: rt_clock(0)) - self._ns)
+    ## From earlier to this moment
+    ## zh: 从 earlier 到这个时刻
+    fn since(self, earlier: Instant) -> Duration: Duration.of_nanos(self._ns - earlier._ns)
+## Starts timing
+## zh: 开始计时
+fn start() -> Instant: Instant.now()
+## Runs a closure and returns its result and how long it took
+## zh: 运行闭包，返回它的结果和用时
+@once
+fn measure[T](f: fn() -> T) -> (T, Duration):
+    let t = start()
+    let r = f()
+    (r, t.elapsed())
+
+# ---------------------------------------------------------------- 日期与时间
+
+const _MONTHS: List[str] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const _DAYS: List[str] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+## A date and time with its offset from UTC
+## zh: 日期和时间，带有与 UTC 的时差
+struct DateTime:
+    year: int
+    month: int
+    day: int
+    hour: int = 0
+    minute: int = 0
+    second: int = 0
+    nanos: int = 0
+    ## How many seconds ahead of UTC
+    ## zh: 比 UTC 快多少秒
+    offset: int = 0
+
+    ## The UTC time of a Unix time in seconds
+    ## zh: Unix 时间（秒）对应的 UTC 时间
+    fn from_unix(s: int, offset: int = 0) -> Self: DateTime._at(s, 0, offset)
+    ## The UTC time of a Unix time in nanoseconds
+    ## zh: Unix 时间（纳秒）对应的 UTC 时间
+    fn from_unix_nanos(ns: int, offset: int = 0) -> Self: DateTime._at(ns // 1000000000, ns % 1000000000, offset)
+    fn _at(s: int, nanos: int, offset: int) -> Self:
+        let t = s + offset
+        let (y, m, d) = _civil(t // 86400)
+        let r = t % 86400
+        Self(y, m, d, r // 3600, r // 60 % 60, r % 60, nanos, offset)
+    ## The Unix time in seconds
+    ## zh: Unix 时间，单位秒
+    fn unix(self) -> int: _days(self.year, self.month, self.day) * 86400 + self.hour * 3600 + self.minute * 60 + self.second - self.offset
+    ## The Unix time in nanoseconds. Only covers the years 1677 to 2262, and panics beyond them
+    ## zh: Unix 时间，单位纳秒。只能表示 1677 年到 2262 年之间的时间，超出时 panic
+    fn unix_nanos(self) -> int: self.unix() * 1000000000 + self.nanos
+    ## The same moment in UTC
+    ## zh: 同一时刻的 UTC 表示
+    fn to_utc(self) -> Self: DateTime._at(self.unix(), self.nanos, 0)
+    ## The same moment in local time
+    ## zh: 同一时刻的本地时间表示
+    fn to_local(self) -> Self:
+        let u = self.unix()
+        DateTime._at(u, self.nanos, unsafe: rt_local_offset(u))
+    ## The day of the week: 1 is Monday, 7 is Sunday
+    ## zh: 星期几，1 是星期一，7 是星期日
+    fn weekday(self) -> int: (_days(self.year, self.month, self.day) + 3) % 7 + 1
+    ## The day of the year, starting at 1
+    ## zh: 一年中的第几天，从 1 开始
+    fn day_of_year(self) -> int: _days(self.year, self.month, self.day) - _days(self.year, 1, 1) + 1
+    ## The time after d has passed; d may be negative
+    ## zh: 过了 d 之后的时间；d 可以是负的
+    fn add(self, d: Duration) -> Self:
+        let ns = self.nanos + d._ns
+        DateTime._at(self.unix() + ns // 1000000000, ns % 1000000000, self.offset)
+    ## How much time passed from earlier to this moment. Panics beyond 292 years, which `Duration` cannot hold
+    ## zh: 从 earlier 到这个时刻经过了多久。相差超过 292 年时 panic：`Duration` 放不下
+    fn since(self, earlier: DateTime) -> Duration: Duration.of_nanos((self.unix() - earlier.unix()) * 1000000000 + self.nanos - earlier.nanos)
+    ## Formats the time. Supports %Y %m %d %H %M %S %f (microseconds) %z %a %b %j %y %e %F %T %%
+    ## zh: 按格式输出。支持 %Y %m %d %H %M %S %f(微秒) %z %a %b %j %y %e %F %T %%
+    fn format(self, spec: str) -> str:
+        var out = str.new()
+        var it = spec.chars()
+        while let Some(c) = it.next():
+            if c != '%':
+                out.push(c)
+                continue
+            match it.next() ?? '%':
+                case 'Y': out += f"{self.year:04}"
+                case 'y': out += f"{self.year % 100:02}"
+                case 'm': out += f"{self.month:02}"
+                case 'd': out += f"{self.day:02}"
+                case 'e': out += f"{self.day:2}"
+                case 'H': out += f"{self.hour:02}"
+                case 'M': out += f"{self.minute:02}"
+                case 'S': out += f"{self.second:02}"
+                case 'f': out += f"{self.nanos // 1000:06}"
+                case 'j': out += f"{self.day_of_year():03}"
+                case 'F': out += self.format("%Y-%m-%d")
+                case 'T': out += self.format("%H:%M:%S")
+                case 'a': out += _DAYS[self.weekday() - 1]
+                case 'b': out += _MONTHS[self.month - 1]
+                case 'z': out += self._zone()
+                case '%': out.push('%')
+                case x: panic(tr(f"unknown time format `%{x}`", f"未知的时间格式 `%{x}`"))
+        out
+    fn _zone(self) -> str:
+        if self.offset == 0: return "Z".copy()
+        let o = self.offset.abs()
+        f"{(if self.offset < 0: "-" else: "+")}{o // 3600:02}:{o // 60 % 60:02}"
+    ## Parses ISO 8601: `2025-01-31`, `2025-01-31T08:30:00Z`, `2025-01-31 08:30:00.5+08:00`
+    ## zh: 解析 ISO 8601：`2025-01-31`、`2025-01-31T08:30:00Z`、`2025-01-31 08:30:00.5+08:00`
+    fn parse(s: str) -> DateTime!:
+        let bad = () => tr(f"`{s}` is not an ISO 8601 time", f"`{s}` 不是 ISO 8601 时间").copy()
+        let num = (lo: int, n: int) => if lo + n <= s.len() and s[lo..lo + n].bytes().iter().all(b => b >= '0' and b <= '9'): Some(int.parse(s[lo..lo + n]).ok()) else: None
+        if s.len() < 10 or s[4] != '-' or s[7] != '-': raise bad()
+        let get = (lo: int, n: int) => (num(lo, n) ?? None) ?? -1
+        var t = DateTime(get(0, 4), get(5, 2), get(8, 2))
+        if s.len() > 10:
+            if s.len() < 16 or not (s[10] == 'T' or s[10] == ' ') or s[13] != ':': raise bad()
+            t.hour = get(11, 2)
+            t.minute = get(14, 2)
+            var i = 16
+            if i < s.len() and s[i] == ':':
+                t.second = get(17, 2)
+                i = 19
+                if i < s.len() and s[i] == '.':
+                    i += 1
+                    var scale = 100000000
+                    while i < s.len() and s[i] >= '0' and s[i] <= '9':
+                        t.nanos += (s[i] as int - 48) * scale
+                        scale //= 10
+                        i += 1
+            if i < s.len():
+                if s[i] == 'Z' and i + 1 == s.len(): pass
+                elif (s[i] == '+' or s[i] == '-') and s.len() >= i + 5:
+                    let m = if s[i + 3] == ':': get(i + 4, 2) else: get(i + 3, 2)
+                    t.offset = (get(i + 1, 2) * 3600 + m * 60) * (if s[i] == '-': -1 else: 1)
+                else: raise bad()
+        if t.month < 1 or t.month > 12 or t.day < 1 or t.day > days_in_month(t.year, t.month) or t.hour < 0 or t.hour > 23 or t.minute < 0 or t.minute > 59 or t.second < 0 or t.second > 60: raise bad()
+        t
+
+impl Show for DateTime:
+    fn show(self, mut f: Formatter):
+        f.write(self.format("%FT%T"))
+        # 小数部分写 3、6 或 9 位，不丢精度
+        if self.nanos % 1000 != 0: f.write(f".{self.nanos:09}")
+        elif self.nanos % 1000000 != 0: f.write(f".{self.nanos // 1000:06}")
+        elif self.nanos != 0: f.write(f".{self.nanos // 1000000:03}")
+        f.write(self._zone())
+impl Eq for DateTime:
+    fn eq(self, other: Self) -> bool: self.unix() == other.unix() and self.nanos == other.nanos
+impl Ord for DateTime:
+    fn cmp(self, other: Self) -> int: (self.unix(), self.nanos).cmp((other.unix(), other.nanos))
+impl Hash for DateTime:
+    fn hash(self, mut h: Hasher): (self.unix(), self.nanos).hash(mut h)
+
+## The current local time
+## zh: 现在的本地时间
+fn now() -> DateTime: utc_now().to_local()
+fn utc_now() -> DateTime: DateTime.from_unix_nanos(unsafe: rt_clock(1))
+## The current Unix time in seconds
+## zh: 现在的 Unix 时间，单位秒
+fn unix() -> float: (unsafe: rt_clock(1)) / 1000000000
+
+fn is_leap(y: int) -> bool: y % 4 == 0 and (y % 100 != 0 or y % 400 == 0)
+fn days_in_month(y: int, m: int) -> int: if m == 2: (if is_leap(y): 29 else: 28) elif m in [4, 6, 9, 11]: 30 else: 31
+# 公历与 1970-01-01 起的天数互换（Howard Hinnant 的算法）
+fn _days(y0: int, m: int, d: int) -> int:
+    let y = if m <= 2: y0 - 1 else: y0
+    let era = y // 400
+    let yoe = y - era * 400
+    let doy = (153 * ((m + 9) % 12) + 2) // 5 + d - 1
+    era * 146097 + yoe * 365 + yoe // 4 - yoe // 100 + doy - 719468
+fn _civil(days: int) -> (int, int, int):
+    let z = days + 719468
+    let era = z // 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    let doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    let mp = (5 * doy + 2) // 153
+    let m = if mp < 10: mp + 3 else: mp - 9
+    (yoe + era * 400 + (if m <= 2: 1 else: 0), m, doy - (153 * mp + 2) // 5 + 1)

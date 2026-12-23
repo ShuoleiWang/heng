@@ -1,0 +1,120 @@
+import std.json
+from std.json import Json, ToJson, FromJson
+
+struct Address:
+    city: str
+    zip: str?
+impl ToJson for Address
+impl FromJson for Address
+
+enum Role:
+    Guest
+    Member(since: int)
+    Admin(level: int, notes: List[str])
+impl ToJson for Role
+impl FromJson for Role
+
+struct User:
+    name: str
+    age: int = 18
+    type_: str = "human"
+    role: Role
+    homes: List[Address]
+    _cache: int = 7
+impl ToJson for User
+impl FromJson for User
+
+struct Pair[T]:
+    a: T
+    b: T
+impl[T: ToJson] ToJson for Pair[T]
+impl[T: FromJson] FromJson for Pair[T]
+
+test "解析各种值":
+    let j = json.parse("""{"a": [1, 2.5, -3e2, "x\\n\\u4e2d\\ud83d\\ude00", null, true], "b": {"c": {}}, "big": 123456789012345678901}""")?
+    assert j["a"][0].as_int() == Some(1)
+    assert j["a"][1].as_float() == Some(2.5)
+    assert j["a"][3].as_str() == Some("x\n中😀")
+    assert j["a"][-1].as_bool() == Some(true)
+    assert j["b"]["nope"]["zip"].as_str() == None
+    assert json.parse(j.pretty())? == j
+    assert json.parse(str(j))? == j
+
+test "有误的文本都会报错":
+    for s in ["[1,2", "{\"a\" 1}", "[1,]", "tru", "\"abc", "01", "1 2", "{\"a\": \"\\x\"}", "", "[1.]"]:
+        assert json.parse(s).is_err(), s
+
+test "嵌套太深时报错，而不是栈溢出":
+    assert json.parse("[".repeat(1000000)).is_err()
+
+test "修改":
+    var k = Json.Null
+    k["name"] = json.of("Ann")
+    k["n"]["deep"] = Json.Int(3)
+    assert str(k) == """{"name":"Ann","n":{"deep":3}}"""
+    k["list"] = json.parse("[1, [2], 3]")?
+    k["list"][0] = json.of("a")
+    k["list"][-1] = Json.Null
+    k["list"][1][0] = json.of(true)
+    if let List(v) = mut k["list"]: v.push(Json.Int(9))
+    assert str(k["list"]) == """["a",[true],null,9]"""
+
+test "自定义类型来回转换":
+    let u = User("Ann", role=Role.Admin(3, ["x"]), homes=[Address("Rome", None)])
+    let s = json.encode(u)
+    assert s == """{"name":"Ann","age":18,"type":"human","role":{"Admin":{"level":3,"notes":["x"]}},"homes":[{"city":"Rome","zip":null}]}"""
+    assert json.decode[User](s)? == u
+    let b = json.decode[User]("""{"name":"B","role":"Guest","homes":[]}""")?
+    assert b.age == 18 and b.type_ == "human" and b._cache == 7
+    assert json.decode[Role]("""{"Member": 3}""")? == Role.Member(3)
+    assert json.encode(Pair("p", "q")) == """{"a":"p","b":"q"}"""
+    assert json.decode[Pair[int]]("""{"a":1,"b":2}""")? == Pair(1, 2)
+
+test "类型不符时说明位置":
+    let Err(e) = json.decode[User]("""{"name":"B","role":{"Admin":{"level":"x"}},"homes":[]}""") else: panic("should fail")
+    assert str(e).contains("level"), str(e)
+    let Err(e) = json.decode[Map[str, List[int]]]("{\"a\":[1,\"x\"]}") else: panic("should fail")
+    assert str(e).contains("a"), str(e)
+
+test "按类型取出内容":
+    let j = json.parse("""{"a": [1, null], "b": {"c": "x"}}""")?
+    assert j["a"][1].is_null() and not j["a"].is_null() and j["a"].as_list().unwrap().len() == 2 and j["b"].as_list() == None
+    let b = j["b"].as_object().unwrap()
+    assert b.len() == 1 and b["c"].as_str() == Some("x") and j["a"].as_object() == None and j["a"][0].as_str() == None
+
+# 自己写转换：坐标写成 `[x, y]`，读的时候也接受 `{"x": …, "y": …}`
+struct Point:
+    x: int
+    y: float
+impl ToJson for Point:
+    fn write_json(self, mut w: json.JsonWriter):
+        w.begin_list()
+        w.item()
+        w.number(self.x)
+        w.item()
+        self.y.write_json(mut w)
+        w.end_list()
+impl FromJson for Point:
+    fn from_json(j: Json) -> Point!:
+        if let Some(v) = j.as_list():
+            if v.len() != 2: raise "坐标要有两个数"
+            return Ok(Point(int.from_json(v[0])?, float.from_json(v[1])?))
+        Ok(Point(int.from_json(j["x"])?, float.from_json(j["y"])?))
+
+test "手写转换":
+    let ps = [Point(1, 2.5), Point(-3, 4.0)]
+    assert json.encode(ps) == "[[1,2.5],[-3,4.0]]", json.encode(ps)
+    assert json.decode[List[Point]]("""[[1, 2.5], {"y": 4, "x": -3}]""")? == ps
+    assert json.decode[Point]("""{"x": 1}""").is_err() and json.decode[Point]("[1]").is_err()
+    var w = json.JsonWriter()
+    w.begin_object()
+    w.field("name", "a\"b")
+    w.key("tags")
+    w.begin_list()
+    w.end_list()
+    w.key("raw")
+    w.raw("[1, 2]")
+    w.key("text")
+    w.text("行\n")
+    w.end_object()
+    assert w.finish() == """{"name":"a\\"b","tags":[],"raw":[1, 2],"text":"行\\n"}"""

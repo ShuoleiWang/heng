@@ -1,0 +1,58 @@
+# `dyn`、闭包和泛型混在一个结构体里；借来的 `dyn` 可以返回、可以存进视图
+struct Bus[T]:
+    names: List[T]
+    hooks: Shared[Cell[List[fn(int) -> int]]]
+    jobs: List[dyn Job]
+    done: List[dyn Job]
+    fn on(self, own f: fn(int) -> int):
+        var fs = self.hooks.replace([])
+        fs.push(f)
+        self.hooks.set(fs)
+    fn fire(self, x: int) -> int:
+        let fs = self.hooks.replace([])
+        let r = fs.iter().map(f => f(x)).sum()
+        self.hooks.set(fs)
+        r
+    fn add(mut self, own j: dyn Job): self.jobs.push(j)
+    fn step(mut self) -> bool:
+        let Some(j) = self.jobs.pop() else: return false
+        j.run()
+        self.done.push(j)
+        true
+trait Job:
+    fn run(self)
+struct Say:
+    s: str
+impl Job for Say:
+    fn run(self): print(self.s)
+trait Named:
+    fn view(self) -> ref(self) str
+struct V:
+    s: ref str
+impl Named for V:
+    fn view(self) -> ref(self) str: self.s
+struct Own1:
+    s: str
+impl Named for Own1:
+    fn view(self) -> ref(self) str: self.s
+fn pick(a: dyn Named, b: dyn Named) -> ref(a, b) dyn Named: if a.view().len() > b.view().len(): a else: b
+fn first(xs: List[dyn Named]) -> ref dyn Named: xs[0]
+struct Seen:
+    d: ref dyn Named
+fn wrap(d: dyn Named) -> Seen: Seen(ref d)
+
+fn main():
+    let text = "a b".copy()
+    var b = Bus(text.words().collect(), Shared(Cell([])), [], [])
+    b.on(x => x + 1)
+    b.on(own x => x * 2)
+    print(b.fire(5), b.names)
+    b.add(Say("hi") as dyn Job)
+    while b.step(): pass
+    print(b.done.len())
+
+    let v = V(ref text)
+    let o = Own1("x".copy())
+    print(pick(o, v).view(), wrap(v).d.view())
+    let xs = [Own1("long name".copy()) as dyn Named]
+    print(pick(first(xs), v).view())

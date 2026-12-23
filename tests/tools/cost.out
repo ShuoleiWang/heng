@@ -1,0 +1,22 @@
+tools/cost.heng
+
+  copies  复制 2
+    23 (n.text.copy(), xs.copy())                                 复制 str、List[int]
+
+  builds  分配 2
+    28     out.push(f"第 {i} 项")                                 分配 .push()、f"…"
+
+  calls  间接 2
+    33 for x in shapes: s += x.area()                             间接 dyn Shape.area()
+    34 s + f(1)                                                   间接 闭包
+
+  spawns  分配 1 · 线程 1
+    36 fn spawns(own xs: List[int]) -> int: thread.spawn(own () … 分配 own 闭包带走的值  线程 spawn()
+
+  main  分配 3
+    39 let shapes = [Circle(1.0) as dyn Shape]                    分配 […]、装箱 Circle
+    40 print(cheap([1], Name("b")), copies(Name("c"), [2]), buil… 分配 […]  见 copies()、builds()、spawns()
+
+合计：分配 6 处，深拷贝 2 处，间接调用 2 处，线程 1 处
+没有列出的 3 个函数不产生以上代价
+另有离开作用域时的释放 7 处、运行时检查 6 处，用 --all 列出

@@ -1,0 +1,85 @@
+import std.random
+
+test "变换与筛选":
+    let xs = [1, 2, 3, 4, 5, 6]
+    assert xs.iter().map(x => x * x).filter(x => x % 2 == 0).collect() == [4, 16, 36]
+    assert ["1", "x", "3"].iter().filter_map(s => int.parse(s).ok()).collect() == [1, 3]
+    assert xs.enumerate().map((i, x) => i * x).sum() == 70 and xs.iter().rev().enumerate().last() == Some((5, 1))
+    assert xs.iter().chain([7, 8].iter()).sum() == 36 and (0..2).iter().chain((5..7).iter()).collect() == [0, 1, 5, 6]
+    var seen = 0
+    for (a, b) in xs.zip(["a", "b"]): seen += a * b.len()
+    assert seen == 3 and xs.iter().zip((10..99).iter()).last() == Some((6, 15))
+
+test "取一部分":
+    let xs = [1, 2, 3, 4, 5, 6]
+    assert xs.iter().take(2).collect() == [1, 2] and xs.iter().take(99).count() == 6 and xs.iter().take(0).count() == 0
+    assert xs.iter().skip(4).collect() == [5, 6] and xs.iter().skip(9).count() == 0 and xs.iter().skip(1).take(2).collect() == [2, 3]
+    assert xs.iter().take_while(x => x < 3).collect() == [1, 2] and xs.iter().skip_while(x => x < 3).collect() == [3, 4, 5, 6]
+    assert [3, 1, 4, 1].iter().skip_while(x => x > 1).collect() == [1, 4, 1] and [3, 1, 4].iter().take_while(x => x > 1).collect() == [3]
+    assert xs.iter().step(2).collect() == [1, 3, 5] and xs.iter().step(4).collect() == [1, 5] and xs.iter().step(1).count() == 6 and "abcde".chars().step(3).collect() == ['a', 'd']
+    assert xs.iter().nth(2) == Some(3) and xs.iter().nth(6) == None and xs.iter().last() == Some(6) and (0..0).iter().last() == None
+
+test "区间":
+    assert (0..5).rev().collect() == [4, 3, 2, 1, 0] and (0..=2).iter().collect() == [0, 1, 2] and (3..1).iter().count() == 0
+    assert (2..5).len() == 3 and (5..2).len() == 0 and (5..2).is_empty() and 3 in 2..5 and 5 not in 2..5 and 5 in 2..=5 and str(1..3) == "1..3"
+    let big = int.max_value()
+    let cases = [(0, 10, 3), (0, 9, 3), (0, 0, 1), (5, 3, 2), (0, 1, 100), (-7, 8, 5), (0, 10, 1), (big - 5, big, 2), (int.min_value(), big, big)]
+    for a, b, n in cases:
+        var want: List[int] = []
+        var i = a
+        while i < b:
+            want.push(i)
+            if b - 1 - n < i and n > 0: break
+            i += n
+        let got = (a..b).step(n)
+        assert got.size_hint() == want.len() and got.collect() == want, f"{a}..{b} 每 {n}"
+    assert (int.min_value()..big).step(1).take(2).collect() == [int.min_value(), int.min_value() + 1]
+    assert (0..10).step(4).zip((0..100).step(7)).collect() == [(0, 0), (4, 7), (8, 14)]
+
+test "汇总":
+    let xs = [3, 1, 4, 1, 5]
+    assert xs.iter().sum() == 14 and [0.5, 0.25].iter().sum() == 0.75 and xs.iter().min() == Some(1) and xs.iter().max() == Some(5) and (0..0).iter().max() == None
+    assert xs.iter().fold(1, (a, x) => a * x) == 60 and xs.iter().fold("", (a, x) => a + f"{x}") == "31415"
+    assert xs.iter().any(x => x > 4) and not xs.iter().any(x => x > 5) and xs.iter().all(x => x > 0) and not xs.iter().all(x => x > 1)
+    assert xs.iter().find(x => x > 3) == Some(4) and xs.iter().find(x => x > 9) == None and xs.iter().position(x => x == 1) == Some(1) and xs.iter().position(x => x == 9) == None
+    let words = ["bb", "a", "ccc", "dd"]
+    assert words.iter().min_by(w => w.len()) == Some("a") and words.iter().max_by(w => w.len()) == Some("ccc")
+    # 相等时取最先遇到的
+    assert words.iter().filter(w => w.len() == 2).max_by(w => w.len()) == Some("bb") and words.iter().map(w => w.upper()).join("+") == "BB+A+CCC+DD"
+    var total = 0
+    let seen = Cell(0)
+    xs.iter().each(x => seen.set(seen.get() + x))
+    for x in xs: total += x
+    assert seen.get() == total
+
+test "收集成别的容器":
+    assert [1, 2, 1].iter().to_set() == {1, 2} and ["a", "b"].iter().map(s => (s.copy(), s.len())).to_map() == {"a": 1, "b": 1}
+    let index = ["x", "y"].enumerate().map((i, s) => (s.copy(), i)).to_map()
+    assert index["y"] == 1 and [(1, "a"), (1, "b")].into_iter().to_map() == {1: "b"}
+
+test "拿走元素的迭代器：没有走完也会释放剩下的":
+    let s = Shared(0)
+    let make = () => [s.copy() for _ in 0..5]
+    var it = make().into_iter()
+    assert it.next().is_some()
+    assert s.count() == 5
+    let rest = it.take(2).collect()
+    assert rest.len() == 2 and s.count() == 3
+    for x in own make(): if x.count() < 99: break
+    assert s.count() == 3
+    let kept = make().into_iter().filter(_ => false).count()
+    assert kept == 0 and s.count() == 3
+
+test "随机组合与逐步计算一致":
+    var rng = random.Rng(5)
+    for _ in 0..500:
+        let xs = [rng.int(-50..50) for _ in 0..rng.int(0..30)]
+        let (a, b, k) = (rng.int(0..12), rng.int(0..12), rng.int(1..5))
+        let got = xs.iter().skip(a).map(x => x * 3).filter(x => x % 2 == 0).step(k).take(b).collect()
+        var want: List[int] = []
+        var i = 0
+        for x in xs[a.min(xs.len())..]:
+            if x * 3 % 2 != 0: continue
+            if i % k == 0 and want.len() < b: want.push(x * 3)
+            i += 1
+        assert got == want

@@ -1,0 +1,11 @@
+struct Node:
+    name: str
+
+fn put(mut out: List[ref Node], n: Node):  # error: E0409
+    out.push(ref n)
+
+fn main():
+    var v: List[ref Node] = []
+    let n = Node("a")
+    put(mut v, n)
+    print(v.len())

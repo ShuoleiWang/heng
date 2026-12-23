@@ -1,0 +1,33 @@
+## Managing memory by hand: for writing your own containers and exchanging data with C.
+##
+## You rarely need it: `List`, `Box` and `Shared` cover most cases without `unsafe`.
+## zh: 手工管理内存：实现自己的容器、和 C 交换数据时使用。
+##
+## 平时用不到它：`List`、`Box`、`Shared` 已经够用，而且不需要 `unsafe`。
+from std.core.mem import alloc as _alloc, resize_mem, dealloc
+from std.core.intrinsics import size_of as _size_of, addr_of as _addr_of, drop_at as _drop_at, forget as _forget, move_mem
+
+## How many bytes a `T` takes
+## zh: 一个 `T` 占多少字节
+fn size_of[T]() -> int: _size_of[T]()
+## Allocates memory for `n` values of type `T`, still without values; return it with `free`
+## zh: 申请能放下 `n` 个 `T` 的内存，里面还没有值；用 `free` 归还
+fn alloc[T](n: int) -> ptr[T]: _alloc[T](n)
+## Changes the size of memory from `alloc` and moves the contents along; the old pointer is no longer valid
+## zh: 改变 `alloc` 得到的内存的大小，内容原样搬过去；原来的指针不能再用
+unsafe fn resize[T](p: ptr[T], n: int) -> ptr[T]: resize_mem(p, n)
+## Returns memory from `alloc`; destroy the values in it with `drop_at` first
+## zh: 归还 `alloc` 得到的内存；里面的值要先用 `drop_at` 析构
+unsafe fn free[T](p: ptr[T]): dealloc(p)
+## Moves `n` values bit by bit; the two areas may overlap
+## zh: 按位搬动 `n` 个值，两段可以重叠
+unsafe fn copy[T](to: ptr[T], from: ptr[T], n: int): move_mem(to, from, n)
+## Destroys the value at `p` without returning the memory
+## zh: 析构 `p` 处的值，不归还内存
+unsafe fn drop_at[T](p: ptr[T]): _drop_at(p)
+## Gives up a value without destroying it
+## zh: 放弃一个值而不析构它
+fn forget[T](own x: T): _forget(x)
+## The address of a variable or field, for example for an output parameter of a C function
+## zh: 一个变量或字段的地址，例如传给 C 函数的输出参数
+fn addr_of[T](mut x: T) -> ptr[T]: _addr_of(mut x)

@@ -1,0 +1,10 @@
+from std.json import ToJson
+
+struct Inner:
+    x: int
+struct Outer:
+    a: Inner  # error: E0243
+    b: int
+impl ToJson for Outer
+
+fn main(): pass

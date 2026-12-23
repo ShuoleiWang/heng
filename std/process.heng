@@ -1,0 +1,178 @@
+## Runs other programs.
+##
+##     let out = process.run(["git", "status", "--short"])?
+##     if out.ok(): print(out.stdout)
+##
+## Arguments go to the program as they are, without a shell, so quotes and spaces are no problem.
+## zh: 运行其他程序。
+##
+##     let out = process.run(["git", "status", "--short"])?
+##     if out.ok(): print(out.stdout)
+##
+## 参数按原样传给程序，不经过 shell，所以不用担心引号和空格。
+from std.core.panic import tr
+from std.core.intrinsics import addr_of
+from std.io import Reader, Writer
+from std.os import last_error, _c
+import std.thread
+
+extern fn rt_spawn(argv: ptr[ptr[u8]], env: ptr[ptr[u8]], nenv: int, cwd: ptr[u8], fds: ptr[i32]) -> int
+extern fn rt_wait(pid: int, nohang: i32) -> int
+extern fn rt_poll2(a: i32, b: i32) -> int
+extern fn rt_write(fd: i32, p: ptr[u8], n: int) -> int
+extern fn rt_read(fd: i32, p: ptr[u8], n: int) -> int
+extern fn close(fd: i32) -> i32
+extern fn kill(pid: i32, sig: i32) -> i32
+
+## The result of running a program
+## zh: 程序运行的结果
+struct Output:
+    ## The exit code; the negative signal number when a signal ended it
+    ## zh: 退出码；被信号终止时是负的信号编号
+    code: int
+    stdout: str
+    stderr: str
+    fn ok(self) -> bool: self.code == 0
+    ## Turns an exit code other than 0 into an error that includes standard error
+    ## zh: 退出码不为 0 时变成错误，附上标准错误的内容
+    fn check(own self) -> Output!:
+        if self.code != 0:
+            let e = self.stderr.trim()
+            raise tr(f"the program failed with exit code {self.code}: {e}", f"程序失败，退出码 {self.code}：{e}")
+        self
+
+## Describes a program to run, step by step: `Command("cc").arg("-O2").arg(file).dir("build").run()?`
+## zh: 逐步描述要运行的程序：`Command("cc").arg("-O2").arg(file).dir("build").run()?`
+struct Command:
+    _argv: List[str]
+    _env: List[str]
+    _dir: str?
+    _input: str?
+
+    fn new(program: str) -> Self: Self([program.copy()], [], None, None)
+    fn arg(own self, a: str) -> Self:
+        var c = self
+        c._argv.push(a.copy())
+        c
+    fn args(own self, v: List[str]) -> Self:
+        var c = self
+        c._argv.extend_from(v)
+        c
+    ## Sets one environment variable; the others are inherited from this process
+    ## zh: 设置一个环境变量，其余的从当前进程继承
+    fn env(own self, name: str, value: str) -> Self:
+        var c = self
+        c._env.push(name.copy())
+        c._env.push(value.copy())
+        c
+    ## The directory to run in
+    ## zh: 在哪个目录里运行
+    fn dir(own self, path: str) -> Self:
+        var c = self
+        c._dir = Some(path.copy())
+        c
+    ## Text for the standard input of the program
+    ## zh: 作为标准输入交给程序的文本
+    fn input(own self, text: str) -> Self:
+        var c = self
+        c._input = Some(text.copy())
+        c
+    fn _start(self, mut fds: List[i32]) -> int!:
+        let argv = [_c(a)? for a in self._argv]
+        var av = [a.ptr() for a in argv]
+        av.push(ptr[u8].null())
+        let env = [_c(a)? for a in self._env]
+        let ev = [a.ptr() for a in env]
+        let dir = if let Some(d) = self._dir: Some(_c(d)?) else: None
+        let cwd = if let Some(d) = dir: d.ptr() else: ptr[u8].null()
+        let pid = unsafe: rt_spawn(av._ptr, ev._ptr, ev.len(), cwd, fds._ptr)
+        if pid < 0:
+            let p = self._argv[0]
+            raise last_error(tr(f"cannot run `{p}`", f"无法运行 `{p}`"))
+        pid
+    ## Runs to the end and collects the output
+    ## zh: 运行到结束，收集输出
+    fn run(self) -> Output!:
+        var fds: List[i32] = [if self._input.is_some(): -3 else: -1, -3, -3]
+        let pid = self._start(mut fds)?
+        # 另开线程写标准输入，双方都不会因为管道满而卡住
+        let feed = if let Some(s) = self._input: Some(_feed(fds[0], s.copy())) else: None
+        var bufs: List[List[u8]] = [[], []]
+        while fds[1] >= 0 or fds[2] >= 0:
+            let ready = unsafe: rt_poll2(fds[1], fds[2])
+            for i in 0..2:
+                if fds[i + 1] < 0 or (ready >> i) & 1 == 0: continue
+                bufs[i].reserve(16384)
+                let n = bufs[i].len()
+                let k = unsafe: rt_read(fds[i + 1], bufs[i]._ptr + n, 16384)
+                if k > 0: bufs[i]._len = n + k
+                else:
+                    _ = unsafe: close(fds[i + 1])
+                    fds[i + 1] = -1
+        if let Some(t) = own feed: t.join()
+        let code = unsafe: rt_wait(pid, 0)
+        let err = str.from_utf8_lossy(bufs.pop().unwrap())
+        Output(code, str.from_utf8_lossy(bufs.pop().unwrap()), err)
+    ## Runs to the end with the current terminal for input and output; returns the exit code
+    ## zh: 运行到结束，输入输出直接使用当前终端；返回退出码
+    fn status(self) -> int!:
+        var fds: List[i32] = [if self._input.is_some(): -3 else: -1, -1, -1]
+        let pid = self._start(mut fds)?
+        if let Some(s) = self._input: _feed(fds[0], s.copy()).join()
+        unsafe: rt_wait(pid, 0)
+    ## Starts it and returns right away; interact with it through `Child`
+    ## zh: 启动后立即返回，用 `Child` 与它交互
+    fn spawn(self) -> Child!:
+        var fds: List[i32] = [-3, -3, -1]
+        let pid = self._start(mut fds)?
+        Child(pid, Writer.from_fd(fds[0] as int, "stdin".copy()), Reader.from_fd(fds[1] as int, "stdout".copy()), None)
+
+fn _feed(fd: i32, own text: str) -> thread.Thread[()]:
+    thread.spawn(own () =>
+        unsafe:
+            # 程序没读完就结束了也没关系
+            _ = rt_write(fd, text.ptr(), text.len())
+            _ = close(fd)
+    )
+
+## A running child process
+## zh: 正在运行的子进程
+struct Child:
+    pid: int
+    ## Goes to the standard input of the child; call `close_stdin` when you are done
+    ## zh: 写给子进程标准输入的内容；写完后 `close_stdin`
+    stdin: Writer
+    ## The standard output of the child
+    ## zh: 子进程的标准输出
+    stdout: Reader
+    _code: int?
+    fn close_stdin(mut self): self.stdin = Writer.from_fd(-1, "stdin".copy(), false)
+    ## Waits for it to end and returns the exit code
+    ## zh: 等它结束，返回退出码
+    fn wait(mut self) -> int:
+        if let Some(c) = self._code: return c
+        self.close_stdin()
+        let c = unsafe: rt_wait(self.pid, 0)
+        self._code = Some(c)
+        c
+    ## The exit code when it has ended, otherwise None
+    ## zh: 已经结束时返回退出码，否则返回 None
+    fn try_wait(mut self) -> int?:
+        if self._code.is_none():
+            let c = unsafe: rt_wait(self.pid, 1)
+            if c != -1000: self._code = Some(c)
+        self._code
+    ## Kills it
+    ## zh: 强制结束
+    fn kill(mut self): if self.try_wait().is_none(): _ = unsafe: kill(self.pid as i32, 9)
+impl Drop for Child:
+    ## Leaves no zombie processes behind
+    ## zh: 不留下僵尸进程
+    fn drop(mut self): if self._code.is_none(): _ = self.wait()
+
+## Runs a program and collects its output; the first element is the name of the program
+## zh: 运行程序并收集输出；第一个元素是程序名
+fn run(argv: List[str]) -> Output!: Command(argv[0]).args(argv[1..]).run()
+## Runs a line in the shell. Never put untrusted text into it
+## zh: 用 shell 执行一行命令。不要把不可信的内容拼进去
+fn shell(line: str) -> Output!: Command("/bin/sh").arg("-c").arg(line).run()

@@ -1,0 +1,10 @@
+# 往列表里加东西、收集借来的元素：提示衡的写法
+fn main():
+    var xs = [1]
+    xs.append(2)  # error: E0308
+    xs.extend([3])  # error: E0305
+    var names = ["a"]
+    xs.extend(names.iter())  # error: E0305
+    names.extend(names.iter())  # error: E0305
+    let long: List[str] = names.iter().filter(n => n.len() > 1).collect()  # error: E0308
+    print(xs, names, long)

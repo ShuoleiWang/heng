@@ -1,0 +1,13 @@
+# No main needed: the statements in the file run from top to bottom.
+# Run it with: heng run examples/01_hello.heng
+
+let name = "world"
+print(f"Hello, {name}!")
+
+let primes = [n for n in 2..50 if (2..n).iter().all(d => n % d != 0)]
+print("Primes below 50:", primes)
+print(f"There are {primes.len()} of them, {primes.iter().sum() / primes.len():.2} on average")
+
+let ages = {"Ada": 12, "Grace": 11, "Alan": 13}
+for who, age in ages:
+    print(f"{who:<6}|{"*" * age}")

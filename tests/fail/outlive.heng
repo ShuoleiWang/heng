@@ -1,0 +1,6 @@
+fn main():
+    var r = ref ""
+    if true:
+        let s = "a" + "b"
+        r = ref s  # error: E0403
+    print(r)

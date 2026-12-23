@@ -1,0 +1,216 @@
+## More containers: a double-ended queue, a priority queue and counting.
+## zh: 更多容器：双端队列、优先队列、计数器。
+from std.core.panic import tr
+from std.core.list import index_panic
+from std.core.mem import alloc, dealloc
+from std.core.intrinsics import copy_mem, drop_at, needs_drop, forget
+
+# ---------------------------------------------------------------- Deque
+
+## A double-ended queue: O(1) at both ends.
+## zh: 双端队列：两端都能 O(1) 加入和取出。
+struct Deque[T]:
+    _ptr: ptr[T]
+    _cap: int
+    _head: int
+    _len: int
+
+    fn new() -> Self: Self(ptr[T].dangling(), 0, 0, 0)
+    ## Makes a queue from a list; the first element of the list is the front
+    ## zh: 由列表得到队列，列表的开头就是队首
+    fn from_list(own xs: List[T]) -> Self:
+        var d = Deque[T]()
+        for x in own xs: d.push(x)
+        d
+    fn len(self) -> int: self._len
+    fn is_empty(self) -> bool: self._len == 0
+    fn _at(self, i: int) -> ptr[T]:
+        let k = self._head + i
+        unsafe: self._ptr + (if k >= self._cap: k - self._cap else: k)
+    fn _grow(mut self):
+        let cap = if self._cap == 0: 8 else: self._cap * 2
+        let p = alloc[T](cap)
+        let first = (self._cap - self._head).min(self._len)
+        unsafe:
+            copy_mem(p, self._ptr + self._head, first)
+            copy_mem(p + first, self._ptr, self._len - first)
+            if self._cap > 0: dealloc(self._ptr)
+        self._ptr = p
+        self._cap = cap
+        self._head = 0
+    ## Adds to the back
+    ## zh: 加到队尾
+    fn push(mut self, own v: T):
+        if self._len == self._cap: self._grow()
+        unsafe: self._at(self._len).write(v)
+        self._len += 1
+    ## Adds to the front
+    ## zh: 加到队首
+    fn push_front(mut self, own v: T):
+        if self._len == self._cap: self._grow()
+        self._head = if self._head == 0: self._cap - 1 else: self._head - 1
+        unsafe: self._at(0).write(v)
+        self._len += 1
+    ## Takes from the back
+    ## zh: 取出队尾
+    fn pop(mut self) -> T?:
+        if self._len == 0: return None
+        self._len -= 1
+        Some(unsafe: self._at(self._len).read())
+    ## Takes from the front
+    ## zh: 取出队首
+    fn pop_front(mut self) -> T?:
+        if self._len == 0: return None
+        let v = unsafe: self._at(0).read()
+        self._head = if self._head + 1 == self._cap: 0 else: self._head + 1
+        self._len -= 1
+        Some(v)
+    fn first(self) -> ref T?: if self._len == 0: None else: Some(unsafe: self._at(0).get())
+    fn last(self) -> ref T?: if self._len == 0: None else: Some(unsafe: self._at(self._len - 1).get())
+    fn clear(mut self): while self.pop().is_some(): pass
+    @track_caller
+    fn at(self, i: int) -> ref T:
+        if i < 0 or i >= self._len: index_panic(i, self._len)
+        unsafe: self._at(i).get()
+    @track_caller
+    fn at_mut(mut self, i: int) -> mut T:
+        if i < 0 or i >= self._len: index_panic(i, self._len)
+        unsafe: self._at(i).get_mut()
+    @track_caller
+    fn at_end(self, i: int) -> ref T:
+        if i <= 0 or i > self._len: index_panic(-i, self._len)
+        unsafe: self._at(self._len - i).get()
+    @track_caller
+    fn at_end_mut(mut self, i: int) -> mut T:
+        if i <= 0 or i > self._len: index_panic(-i, self._len)
+        unsafe: self._at(self._len - i).get_mut()
+    fn iter(self) -> DequeIter[T]: DequeIter[T]._new(self._ptr, self._cap, self._head, self._len)
+    fn into_iter(own self) -> DequeIntoIter[T]: DequeIntoIter[T]._new(self)
+
+impl[T] Drop for Deque[T]:
+    fn drop(mut self):
+        if self._cap == 0: return
+        if needs_drop[T](): self.clear()
+        unsafe: dealloc(self._ptr)
+impl[T: Copy] Copy for Deque[T]:
+    fn copy(self) -> Self:
+        var d = Deque[T]()
+        for x in self: d.push(x.copy())
+        d
+impl[T: Show] Show for Deque[T]:
+    fn show(self, mut f: Formatter):
+        f.write("Deque[")
+        for i in 0..self._len:
+            if i > 0: f.write(", ")
+            f.nested(self[i])
+        f.write("]")
+impl[T: Eq] Eq for Deque[T]:
+    fn eq(self, other: Self) -> bool: self._len == other._len and (0..self._len).iter().all(i => self[i] == other[i])
+
+@view
+@unique
+struct DequeIter[T]:
+    _p: ptr[T]
+    _cap: int
+    _at: int
+    _n: int
+    fn _new(p: ptr[T], cap: int, at: int, n: int) -> Self: Self(p, cap, at, n)
+    fn _step(mut self) -> ptr[T]?:
+        if self._n == 0: return None
+        let p = unsafe: self._p + self._at
+        self._at = if self._at + 1 == self._cap: 0 else: self._at + 1
+        self._n -= 1
+        Some(p)
+impl[T: Plain] Iterator[T] for DequeIter[T]:
+    fn next(mut self) -> T?: if let Some(p) = self._step(): Some(unsafe: p.read()) else: None
+    fn size_hint(self) -> int: self._n
+impl[T] Iterator[ref T] for DequeIter[T]:
+    fn next(mut self) -> ref T?: if let Some(p) = self._step(): Some(unsafe: p.get()) else: None
+    fn size_hint(self) -> int: self._n
+struct DequeIntoIter[T]:
+    _d: Deque[T]
+    fn _new(own d: Deque[T]) -> Self: Self(d)
+impl[T] Iterator[T] for DequeIntoIter[T]:
+    fn next(mut self) -> T?: self._d.pop_front()
+    fn size_hint(self) -> int: self._d.len()
+
+# ---------------------------------------------------------------- Heap
+
+## A priority queue: `pop()` always takes the smallest element.
+##
+## To take the largest first, store negated numbers or give a comparison with `Heap.by`.
+## zh: 优先队列：`pop()` 总是取出最小的元素。
+##
+## 想先取最大的，可以存入负数，或者用 `Heap.by` 指定比较方式。
+struct Heap[T]:
+    _xs: List[T]
+    _cmp: fn(T, T) -> int
+
+    fn new() -> Self where T: Ord: Self([], (a, b) => a.cmp(b))
+    ## Uses your own order: a negative number means that a comes out first
+    ## zh: 自己指定次序：负数表示 a 先出来
+    fn by(own compare: fn(T, T) -> int) -> Self: Self([], compare)
+    ## Makes a heap from a list in O(n)
+    ## zh: 由列表建堆，O(n)
+    fn from_list(own xs: List[T]) -> Self where T: Ord:
+        var h = Heap[T]()
+        h._xs = xs
+        for i in 0..h._xs.len() // 2: h._down(h._xs.len() // 2 - 1 - i)
+        h
+    fn len(self) -> int: self._xs.len()
+    fn is_empty(self) -> bool: self._xs.is_empty()
+    ## Looks at the smallest element
+    ## zh: 看一眼最小的元素
+    fn peek(self) -> ref T?: self._xs.first()
+    fn push(mut self, own v: T):
+        self._xs.push(v)
+        var i = self._xs.len() - 1
+        while i > 0:
+            let up = (i - 1) // 2
+            if (self._cmp)(self._xs[i], self._xs[up]) >= 0: break
+            self._xs.swap(i, up)
+            i = up
+    fn pop(mut self) -> T?:
+        if self._xs.is_empty(): return None
+        let v = self._xs.swap_remove(0)
+        self._down(0)
+        Some(v)
+    fn _down(mut self, from: int):
+        var i = from
+        let n = self._xs.len()
+        while true:
+            var k = 2 * i + 1
+            if k >= n: break
+            if k + 1 < n and (self._cmp)(self._xs[k + 1], self._xs[k]) < 0: k += 1
+            if (self._cmp)(self._xs[k], self._xs[i]) >= 0: break
+            self._xs.swap(i, k)
+            i = k
+    ## Takes all elements out in order
+    ## zh: 按次序取出全部元素
+    fn into_sorted(own self) -> List[T]:
+        var h = self
+        var out = List[T].with_capacity(h.len())
+        while let Some(x) = h.pop(): out.push(x)
+        out
+
+# ---------------------------------------------------------------- 计数与分组
+
+## Counts how often each element occurs
+## zh: 统计每个元素出现的次数
+fn count[T: Hash, I: Iterator[T]](own it: I) -> Map[T, int]:
+    var m = Map[T, int]()
+    for x in it: m.entry(x, 0) += 1
+    m
+## The n most frequent elements, most frequent first
+## zh: 出现次数最多的 n 个，按次数从多到少
+fn most_common[T: Hash + Copy](m: Map[T, int], n: int) -> List[(T, int)]:
+    var v = [(k.copy(), c) for k, c in m]
+    v.sort_by(p => -p.1)
+    v.truncate(n)
+    v
+## Groups by a key: `group_by(words, w => w.len())`
+## zh: 按键分组：`group_by(words, w => w.len())`
+fn group_by[T: Copy, K: Hash](xs: List[T], key: fn(T) -> K) -> Map[K, List[T]]:
+    var m = Map[K, List[T]]()
+    for x in xs: m.entry_with(key(x), () => []).push(x.copy())
+    m

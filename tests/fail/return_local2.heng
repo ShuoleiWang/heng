@@ -1,0 +1,5 @@
+fn bad(a: str) -> ref str:
+    let s = a + "b"
+    s  # error: E0404
+
+fn main(): print(bad("x"))

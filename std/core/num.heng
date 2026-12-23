@@ -1,0 +1,238 @@
+## The number types. A template generates the integer methods for every width (`$T` is the type name, `$S` whether it is signed, `$B` the number of bits).
+## zh: 数值类型。整数方法用模板为每种宽度各生成一份（`$T` 类型名，`$S` 是否有符号，`$B` 位数）。
+
+#@expand
+impl $T:
+    ## The smallest and the largest value
+    ## zh: 最小值与最大值
+    fn min_value() -> Self: $MIN
+    fn max_value() -> Self: $MAX
+    ## Parses text; allows surrounding whitespace, a sign and underscores
+    ## zh: 从文本解析，允许首尾空白、正负号和下划线
+    fn parse(s: str) -> $T!:
+        let v = $PARSE(s, 10)?
+        if #@range: raise tr(f"`{s}` does not fit in $T", f"`{s}` 超出 $T 的范围")
+        Ok(v as $T)
+    ## Parses in a base from 2 to 36, without a prefix
+    ## zh: 按进制解析（2 到 36），不带前缀
+    fn parse_base(s: str, base: int) -> $T!:
+        let v = $PARSE(s, base)?
+        if #@range: raise tr(f"`{s}` does not fit in $T", f"`{s}` 超出 $T 的范围")
+        Ok(v as $T)
+    fn abs(self) -> Self: $ABSV
+    fn min(self, other: Self) -> Self: if other < self: other else: self
+    fn max(self, other: Self) -> Self: if other > self: other else: self
+    ## Limits the value to lo..=hi
+    ## zh: 限制在 lo..=hi 之内
+    fn clamp(self, lo: Self, hi: Self) -> Self: if self < lo: lo elif self > hi: hi else: self
+    ## -1, 0 or 1
+    ## zh: -1、0 或 1
+    fn sign(self) -> int: if self > 0: 1 elif self < 0: -1 else: 0
+    fn is_even(self) -> bool: self & 1 == 0
+    ## Integer power; panics on overflow
+    ## zh: 整数次幂，溢出时 panic
+    @track_caller
+    fn pow(self, exp: int) -> Self:
+        if exp < 0: negative_exponent()
+        var (r, b, e) = (1 as $T, self, exp)
+        while true:
+            if e & 1 == 1: r *= b
+            e >>= 1
+            if e == 0: return r
+            b *= b
+        r
+    ## The number of 1 bits
+    ## zh: 二进制中 1 的个数
+    fn count_ones(self) -> int: count_ones(self)
+    fn leading_zeros(self) -> int: leading_zeros(self)
+    fn trailing_zeros(self) -> int: trailing_zeros(self)
+    ## Integer square root
+    ## zh: 整数平方根
+    fn isqrt(self) -> Self:
+        if self < 0: panic(tr("isqrt of a negative number", "负数没有平方根"))
+        let v = self as u64
+        var r = sqrt(self as float) as u64
+        while r *% r > v or r >= 4294967296: r -= 1
+        while r < 4294967295 and (r + 1) * (r + 1) <= v: r += 1
+        r as $T
+    ## Returns None instead of panicking on overflow
+    ## zh: 溢出时返回 None 而不是 panic
+    fn checked_add(self, other: Self) -> Self?:
+        let (v, o) = add_overflow(self, other)
+        if o: None else: Some(v)
+    fn checked_sub(self, other: Self) -> Self?:
+        let (v, o) = sub_overflow(self, other)
+        if o: None else: Some(v)
+    fn checked_mul(self, other: Self) -> Self?:
+        let (v, o) = mul_overflow(self, other)
+        if o: None else: Some(v)
+    ## Stops at the limit instead of overflowing
+    ## zh: 溢出时停在边界上
+    fn saturating_add(self, other: Self) -> Self:
+        let (v, o) = add_overflow(self, other)
+        if not o: v elif other < 0: $MIN else: $MAX
+    fn saturating_sub(self, other: Self) -> Self:
+        let (v, o) = sub_overflow(self, other)
+        if not o: v elif other > 0: $MIN else: $MAX
+    ## Rotates the bits
+    ## zh: 循环移位
+    fn rotate_left(self, n: int) -> Self:
+        let k = n % $B
+        if k == 0: return self
+        ((self as $U) << k | (self as $U) >> ($B - k)) as $T
+impl Show for $T:
+    fn show(self, mut f: Formatter): f._int($NEG, $ABS)
+impl Eq for $T:
+    fn eq(self, other: Self) -> bool: self == other
+impl Ord for $T:
+    fn cmp(self, other: Self) -> int: (self > other) as int - (self < other) as int
+impl Hash for $T:
+    fn hash(self, mut h: Hasher): h.int(self as u64)
+impl Copy for $T:
+    fn copy(self) -> Self: self
+impl Add for $T:
+    fn add(self, other: Self) -> Self: self + other
+impl Sub for $T:
+    fn sub(self, other: Self) -> Self: self - other
+impl Mul for $T:
+    fn mul(self, other: Self) -> Self: self * other
+impl Rem for $T:
+    fn rem(self, other: Self) -> Self: self % other
+impl Number for $T:
+    fn zero() -> Self: 0
+    fn one() -> Self: 1
+    fn to_float(self) -> float: self as float
+impl Sum[$T] for $T:
+    fn sum_into(self, acc: $T) -> $T: acc + self
+    fn sum_zero() -> $T: 0
+#@end
+
+## Parses an int; `parse` of all the integer types builds on it
+## zh: 解析成 int；各整数类型的 `parse` 都基于它
+fn parse_int(s: str, base: int) -> int!:
+    let t = s.trim()
+    var i = 0
+    var neg = false
+    if t.len() > 0 and (t[0] == '-' or t[0] == '+'):
+        neg = t[0] == '-'
+        i = 1
+    if i == t.len(): raise tr(f"`{s}` is not an integer", f"`{s}` 不是整数")
+    var v = 0
+    while i < t.len():
+        let b = t[i]
+        i += 1
+        if b == '_' and i > 1 and i < t.len(): continue
+        let d = (b as char).to_digit(base) ?? raise tr(f"`{s}` is not an integer", f"`{s}` 不是整数")
+        # 用负数累加，这样能覆盖最小值
+        let (a, o1) = mul_overflow(v, base)
+        let (r, o2) = sub_overflow(a, d)
+        if o1 or o2: raise tr(f"`{s}` is too large", f"`{s}` 太大了")
+        v = r
+    if neg: return Ok(v)
+    if v == -9223372036854775808: raise tr(f"`{s}` is too large", f"`{s}` 太大了")
+    Ok(-v)
+
+fn parse_u64(s: str, base: int) -> u64!:
+    let t = s.trim()
+    var i = if t.len() > 0 and t[0] == '+': 1 else: 0
+    if i == t.len(): raise tr(f"`{s}` is not a non-negative integer", f"`{s}` 不是非负整数")
+    var v: u64 = 0
+    while i < t.len():
+        let b = t[i]
+        i += 1
+        if b == '_' and i > 1 and i < t.len(): continue
+        let d = (b as char).to_digit(base) ?? raise tr(f"`{s}` is not a non-negative integer", f"`{s}` 不是非负整数")
+        let (a, o1) = mul_overflow(v, base as u64)
+        let (r, o2) = add_overflow(a, d as u64)
+        if o1 or o2: raise tr(f"`{s}` is too large", f"`{s}` 太大了")
+        v = r
+    Ok(v)
+
+extern fn rt_parse_float(p: ptr[u8], n: int, ok: ptr[int]) -> float
+
+impl float:
+    fn parse(s: str) -> float!:
+        let t = s.trim()
+        var ok = 0
+        let v = unsafe: rt_parse_float(t._ptr, t._len, addr_of(mut ok))
+        if ok == 0: raise tr(f"`{s}` is not a number", f"`{s}` 不是数字")
+        Ok(v)
+    fn infinity() -> Self: 1.0 / 0.0
+    fn nan() -> Self: 0.0 / 0.0
+    fn max_value() -> Self: 1.7976931348623157e308
+    ## The difference between 1.0 and the next representable number
+    ## zh: 1.0 与下一个可表示的数之差
+    fn epsilon() -> Self: 2.220446049250313e-16
+    fn is_nan(self) -> bool: self != self
+    fn is_finite(self) -> bool: self - self == 0.0
+    fn abs(self) -> Self: fabs(self)
+    fn sqrt(self) -> Self: sqrt(self)
+    ## Rounds down, up, towards zero, or to the nearest with ties to even. The result is still a float; use `int(x)` to get an integer
+    ## zh: 向下 / 向上 / 向零 / 四舍六入五成双取整，结果仍是 float；转整数请用 `int(x)`
+    fn floor(self) -> Self: floor(self)
+    fn ceil(self) -> Self: ceil(self)
+    fn trunc(self) -> Self: trunc(self)
+    fn round(self) -> Self: round_even(self)
+    fn min(self, other: Self) -> Self: if other < self or self != self: other else: self
+    fn max(self, other: Self) -> Self: if other > self or self != self: other else: self
+    fn clamp(self, lo: Self, hi: Self) -> Self: if self < lo: lo elif self > hi: hi else: self
+    fn sign(self) -> int: if self > 0.0: 1 elif self < 0.0: -1 else: 0
+    ## The bit pattern
+    ## zh: 位模式
+    fn bits(self) -> u64: float_bits(self)
+    fn from_bits(b: u64) -> Self: float_from_bits(b)
+
+impl Show for float:
+    fn show(self, mut f: Formatter): f._float(self, false)
+impl Eq for float:
+    fn eq(self, other: Self) -> bool: self == other
+## NaN sorts last, so a list can always be sorted
+## zh: NaN 排在最后，所以列表总能排序
+impl Ord for float:
+    fn cmp(self, other: Self) -> int:
+        if self < other: -1 elif self > other: 1 elif self == other: 0 else: self.is_nan() as int - other.is_nan() as int
+impl Hash for float:
+    fn hash(self, mut h: Hasher): h.int(if self == 0.0: 0 else: float_bits(self))
+impl Copy for float:
+    fn copy(self) -> Self: self
+impl Add for float:
+    fn add(self, other: Self) -> Self: self + other
+impl Sub for float:
+    fn sub(self, other: Self) -> Self: self - other
+impl Mul for float:
+    fn mul(self, other: Self) -> Self: self * other
+impl Div for float:
+    fn div(self, other: Self) -> Self: self / other
+impl Number for float:
+    fn zero() -> Self: 0.0
+    fn one() -> Self: 1.0
+    fn to_float(self) -> float: self
+impl Sum[float] for float:
+    fn sum_into(self, acc: float) -> float: acc + self
+    fn sum_zero() -> float: 0.0
+
+impl Show for f32:
+    fn show(self, mut f: Formatter): f._float(self as float, true)
+impl Eq for f32:
+    fn eq(self, other: Self) -> bool: self == other
+impl Ord for f32:
+    fn cmp(self, other: Self) -> int: (self as float).cmp(other as float)
+impl Hash for f32:
+    fn hash(self, mut h: Hasher): (self as float).hash(mut h)
+impl Copy for f32:
+    fn copy(self) -> Self: self
+impl Add for f32:
+    fn add(self, other: Self) -> Self: self + other
+impl Sub for f32:
+    fn sub(self, other: Self) -> Self: self - other
+impl Mul for f32:
+    fn mul(self, other: Self) -> Self: self * other
+impl Div for f32:
+    fn div(self, other: Self) -> Self: self / other
+impl Number for f32:
+    fn zero() -> Self: 0.0
+    fn one() -> Self: 1.0
+    fn to_float(self) -> float: self as float
+impl Sum[f32] for f32:
+    fn sum_into(self, acc: f32) -> f32: acc + self
+    fn sum_zero() -> f32: 0.0

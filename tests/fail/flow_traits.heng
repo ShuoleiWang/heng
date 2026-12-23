@@ -1,0 +1,210 @@
+# 经由特征：调用者只看得到特征里的签名
+from std.core.list import ListIterMut
+
+trait Sink05[T]:
+    fn put(mut self, own x: T)
+struct Keep05:
+    r: List[ref str]
+impl Sink05[List[ref str]] for Keep05:
+    fn put(mut self, own x: List[ref str]): self.r = x
+fn feed05[S: Sink05[T], T](mut s: S, own x: T): s.put(x)
+fn main05():
+    var k = Keep05([])
+    if true:
+        let s = "z".repeat(30)
+        feed05(mut k, [ref s])  # error: E0403
+    print(k.r)
+
+trait Sink06[T]:
+    fn put(mut self, own x: T)
+struct Keep06:
+    r: List[ref str]
+impl Sink06[List[ref str]] for Keep06:
+    fn put(mut self, own x: List[ref str]): self.r = x
+fn main06():
+    var k = Keep06([])
+    if true:
+        let s = "z".repeat(30)
+        k.put([ref s])  # error: E0403
+    print(k.r)
+
+trait Sink07:
+    fn put(mut self, own x: List[ref str])
+struct Keep07:
+    r: List[ref str]
+impl Sink07 for Keep07:
+    fn put(mut self, own x: List[ref str]): self.r = x
+fn feed07[S: Sink07](mut s: S, own x: List[ref str]): s.put(x)
+fn main07():
+    var k = Keep07([])
+    if true:
+        let s = "z".repeat(30)
+        feed07(mut k, [ref s])  # error: E0403
+    print(k.r)
+
+trait Take09:
+    fn take_text(own self) -> ref str
+struct V09:
+    r: ref str
+impl Take09 for V09:
+    fn take_text(own self) -> ref str: self.r
+fn g09[T: Take09](own t: T) -> ref str: t.take_text()
+fn main09():
+    var r = ref "常量"
+    if true:
+        let s = "w".repeat(30)
+        r = ref g09(V09(ref s))  # error: E0403
+    print(r)
+
+# 迭代器把自己内部的借用交出来
+struct Lines17:
+    buf: str
+    n: int
+impl Iterator[ref str] for Lines17:
+    fn next(mut self) -> ref str?:
+        self.n += 1
+        self.buf = "行".repeat(self.n * 10)
+        if self.n < 4: Some(ref self.buf) else: None  # error: E0404
+fn main17():
+    let all = Lines17("", 0).collect()
+    print(all)
+
+trait Named33:
+    fn nm(self) -> ref str
+struct V33:
+    r: ref str
+impl Named33 for V33:
+    fn nm(self) -> ref str: self.r
+fn g33[T: Named33](x: T) -> ref str: x.nm()  # error: E0404
+fn main33():
+    var s = "x".repeat(30)
+    let v = V33(ref s)
+    let r = g33(v)
+    s = "y".repeat(60)  # error: E0402
+    print(r)
+
+struct Pair55:
+    a: ref str
+    b: mut List[ref str]
+    fn go(mut self): self.b.push(self.a)
+fn main55():
+    var ys: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        var p = Pair55(ref s, mut ys)  # error: E0403
+        p.go()
+    print(ys)
+
+trait Make58:
+    fn make(x: str) -> Self
+struct V58:
+    r: ref str
+impl Make58 for V58:
+    fn make(x: str) -> V58: V58(ref x)  # error: E0404
+fn g58[M: Make58]() -> M:
+    let s = "x".repeat(30)
+    M.make(s)
+fn main58():
+    let v = g58[V58]()
+    print(v.r)
+
+trait Named59:
+    fn nm(self) -> ref str
+struct V59:
+    r: ref str
+impl Named59 for V59:
+    fn nm(self) -> ref str: self.r
+fn g59[T: Named59](x: T) -> ref(x) str: x.nm()
+fn main59():
+    var s = "x".repeat(30)
+    let v = V59(ref s)
+    let r = g59(v)
+    s = "y".repeat(60)  # error: E0402
+    print(r)
+
+fn g61[T: Copy](own it: ListIterMut[List[T]], own v: T):
+    for x in own it: x.push(v.copy())
+fn main61():
+    var xs: List[List[ref str]] = [[], []]
+    if true:
+        let s = "x".repeat(30)
+        g61(xs.iter_mut(), ref s)  # error: E0403
+    print(xs)
+
+fn g62[I: Iterator[mut List[T]], T: Copy](own it: I, own v: T):
+    for x in own it: x.push(v.copy())
+fn main62():
+    var xs: List[List[ref str]] = [[], []]
+    if true:
+        let s = "x".repeat(30)
+        g62(xs.iter_mut(), ref s)  # error: E0403
+    print(xs)
+
+trait Src68[T]:
+    fn next_one(mut self) -> T
+struct B68:
+    buf: str
+impl Src68[ref str] for B68:
+    fn next_one(mut self) -> ref str: ref self.buf  # error: E0404
+fn two68[S: Src68[T], T](mut s: S) -> List[T]: [s.next_one(), s.next_one()]
+fn main68():
+    var r: List[ref str] = []
+    if true:
+        var b = B68("x".repeat(30))
+        r = two68(mut b)
+    print(r)
+
+struct W70:
+    a: ref str
+    b: mut List[ref str]
+impl Drop for W70:
+    fn drop(mut self): self.b.push(self.a)  # error: E0409
+fn main70():
+    var ys: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        let w = W70(ref s, mut ys)
+    print(ys)
+
+struct E89:
+    name: str
+    peers: List[ref str]
+fn f89(mut it: ListIterMut[E89]):  # error: E0409
+    if let Some(x) = it.next():
+        if let Some(y) = it.next(): x.peers.push(ref y.name)
+fn main89():
+    var xs = [E89("a".repeat(30), []), E89("b".repeat(30), [])]
+    if true:
+        var it = xs.iter_mut()
+        f89(mut it)
+    _ = xs.pop()
+    print(xs)
+
+struct E90:
+    name: str
+    peers: List[ref str]
+fn main90():
+    var xs = [E90("a".repeat(30), []), E90("b".repeat(30), [])]
+    if true:
+        var it = xs.iter_mut()
+        if let Some(x) = it.next():
+            if let Some(y) = it.next(): x.peers.push(ref y.name)
+    _ = xs.pop()  # error: E0402
+    print(xs)
+
+fn main():
+    main05()
+    main06()
+    main07()
+    main09()
+    main17()
+    main33()
+    main55()
+    main58()
+    main59()
+    main61()
+    main62()
+    main68()
+    main70()
+    main89()
+    main90()

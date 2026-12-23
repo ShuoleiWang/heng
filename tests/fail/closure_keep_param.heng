@@ -1,0 +1,7 @@
+struct P:
+    name: str
+
+fn main():
+    let ps = [P("a"), P("b")]
+    var qs = ps.into_iter().map(own p => ref p.name).collect()  # error: E0404
+    print(qs.len())

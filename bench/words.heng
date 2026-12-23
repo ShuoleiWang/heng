@@ -1,0 +1,12 @@
+# 词频统计：读文件、切分字符串、哈希表
+import std.fs
+import std.os
+
+fn main() -> ()!:
+    let text = fs.read(os.args()[0])?
+    var counts: Map[ref str, int] = {}
+    for w in text.words(): counts.entry(w, 0) += 1
+    var rows = counts.into_iter().collect()
+    rows.sort_by((w, n) => (-n, ref w))
+    for w, n in rows.iter().take(10): print(w, n)
+    print(rows.len())

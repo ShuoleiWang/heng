@@ -1,0 +1,112 @@
+import std.time
+import std.random
+from std.random import Rng
+from std.time import DateTime
+
+test "日期解析与显示":
+    let t = DateTime.parse("2024-02-29T12:34:56.5+08:00")?
+    assert str(t.to_utc()).starts_with("2024-02-29T04:34:56.5")
+    assert t.unix() == 1709181296
+    assert t.format("%a %e %j %y") == "Thu 29 060 24", t.format("%a %e %j %y")
+    assert DateTime.parse("2023-02-29").is_err() and DateTime.parse("2023-13-01").is_err()
+    assert str(DateTime.from_unix(0)).starts_with("1970-01-01T00:00:00")
+    assert str(DateTime.from_unix(-1)).starts_with("1969-12-31T23:59:59")
+    assert DateTime(2000, 1, 1).unix() == 946684800
+    assert t.add(time.days(1.0)).day == 1
+
+test "时长":
+    assert str(time.millis(1.5)) == "1.50ms", str(time.millis(1.5))
+    assert time.seconds(2.0) > time.millis(3.0)
+    let s = time.start()
+    time.sleep(time.millis(5.0))
+    assert s.elapsed() >= time.millis(5.0)
+
+test "随机数":
+    var a = Rng(42)
+    var b = Rng(42)
+    assert [a.int(0..100) for _ in 0..50] == [b.int(0..100) for _ in 0..50]
+    var xs = [i for i in 0..100]
+    a.shuffle(mut xs)
+    assert xs != [i for i in 0..100]
+    xs.sort()
+    assert xs == [i for i in 0..100]
+    assert a.sample(xs, 10).len() == 10
+    var cnt = List[int].filled(6, 0)
+    for _ in 0..60000: cnt[random.int(0..6)] += 1
+    assert cnt.iter().all(c => c > 9400 and c < 10600)
+    assert random.int(-5..-4) == -5
+    for _ in 0..1000:
+        let f = random.float()
+        assert f >= 0.0 and f < 1.0
+
+test "日期：与 Python 的 datetime 一致":
+    # 公元 1 年到 9999 年之间两万个随机时刻：年月日、时分秒、星期几、第几天，合成一个校验值
+    var x = 12345u64
+    var h = 0
+    for _ in 0..20000:
+        x = x *% 6364136223846793005u64 +% 1442695040888963407u64
+        let a = (x >> 33) as int
+        x = x *% 6364136223846793005u64 +% 1442695040888963407u64
+        let t = a * ((x >> 33) as int) % 315537897600 - 62135596800
+        let d = DateTime.from_unix(t)
+        assert d.unix() == t and DateTime.parse(str(d))? == d, str(d)
+        let v = ((((d.year * 13 + d.month) * 32 + d.day) * 25 + d.hour) * 61 + d.minute) * 61 + d.second
+        h = (h * 31 + v * 8 + d.weekday()) % ((1 << 56) - 5)
+        h = (h * 31 + d.day_of_year()) % ((1 << 56) - 5)
+    assert h == 70089707903585562
+
+test "日期：时区与纳秒":
+    let t = DateTime.from_unix_nanos(-1, offset=3600)
+    assert str(t) == "1970-01-01T00:59:59.999999999+01:00" and t.unix_nanos() == -1 and t.unix() == -1, str(t)
+    # 同一个时刻，写法不同也相等
+    assert t.to_utc() == t and t.to_utc().hour == 23 and t.to_local() == t
+    assert t.to_utc() < DateTime.from_unix(0) and DateTime.from_unix(0).since(t) == time.nanos(1)
+    assert [str(DateTime.from_unix_nanos(ns)) for ns in [500000000, 1234000, 7]] == ["1970-01-01T00:00:00.500Z", "1970-01-01T00:00:00.001234Z", "1970-01-01T00:00:00.000000007Z"]
+    # 几千年以外的日期也能比较、加减
+    let (old, far) = (DateTime(1, 1, 1), DateTime(9999, 12, 31, 23, 59, 59, 999999999))
+    assert old < t and t < far and far.add(time.nanos(1)) == DateTime(10000, 1, 1) and old.add(time.nanos(-1)).year == 0
+    let (a, b) = (time.now(), time.utc_now())
+    assert b.offset == 0 and b.since(a) < time.seconds(5.0) and (b.unix() as float - time.unix()).abs() < 5.0
+    assert [y for y in [1900, 2000, 2023, 2024, 2100] if time.is_leap(y)] == [2000, 2024]
+    assert [time.days_in_month(2023, m) for m in 1..=12] == [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] and time.days_in_month(2024, 2) == 29
+
+test "时长：单位与运算":
+    assert time.Duration.of_nanos(1500).micros() == 1.5 and time.micros(2.5).nanos() == 2500 and time.nanos(7).nanos() == 7
+    assert time.minutes(1.5) == time.seconds(90.0) and time.hours(2.0) == time.minutes(120.0) and time.days(1.0) == time.hours(24.0)
+    assert time.seconds(1.0) + time.millis(500.0) - time.micros(1.0) == time.nanos(1499999000) and time.millis(20.0) * 3 == time.millis(60.0)
+    let shown = [str(d) for d in [time.nanos(12), time.micros(3.0), time.seconds(2.0), time.minutes(3.0), time.hours(1.5)]]
+    assert shown == ["12ns", "3.00µs", "2.00s", "3m00s", "1h30m00s"], str(shown)
+    let (r, d) = time.measure(() =>
+        time.sleep(time.millis(3.0))
+        "好"
+    )
+    assert r == "好" and d >= time.millis(3.0)
+    let s = time.start()
+    let e = time.start()
+    assert e.since(s) >= time.nanos(0)
+
+test "随机数：各种分布":
+    var r = Rng(7)
+    let n = 200000
+    # 期望值附近的误差都在五倍标准差以内
+    assert ([1 for _ in 0..n if r.chance(0.3)].len() as float / n as float - 0.3).abs() < 0.006
+    assert ([1 for _ in 0..n if r.bool()].len() as float / n as float - 0.5).abs() < 0.006
+    let xs = [r.normal(10.0, 2.0) for _ in 0..n]
+    let mean = xs.iter().sum() / n as float
+    let dev = (xs.iter().map(x => (x - mean) * (x - mean)).sum() / n as float).sqrt()
+    assert (mean - 10.0).abs() < 0.03 and (dev - 2.0).abs() < 0.03, f"{mean} {dev}"
+    # 每一位出现 1 的机会都是一半
+    var ones = List[int].filled(64, 0)
+    for _ in 0..20000:
+        let b = r.bits()
+        for k in 0..64: if b >> k & 1 == 1: ones[k] += 1
+    assert ones.iter().all(c => (c - 10000).abs() < 400)
+    let names = ["甲", "乙", "丙"]
+    let seen = {r.choice(names).copy() for _ in 0..100}
+    assert seen.len() == 3 and names.contains(random.choice(names))
+    var s = r.sample(names, 3)
+    s.sort()
+    assert s == ["丙", "乙", "甲"] and r.sample(names, 0).is_empty()
+    # 系统给的种子每次都不同
+    assert Rng.from_system().bits() != Rng.from_system().bits() and random.secure_bytes(16) != random.secure_bytes(16) and random.secure_bytes(0).is_empty()
+    assert not random.chance(0.0) and random.chance(1.0)

@@ -1,0 +1,72 @@
+## What happens on a bug in the program: prints the place and ends the process. Use `T!` for failures you can expect.
+## zh: 程序缺陷的处理：打印位置并结束进程。可以预料的失败请用 `T!`。
+
+extern fn rt_panic(p: ptr[u8], n: int, loc: ptr[u8])
+extern fn rt_lang_zh() -> bool
+
+@intrinsic
+fn caller_location() -> ptr[u8]
+
+## Reports a bug in the program and ends the process (exit code 101).
+## zh: 报告程序缺陷并结束进程（退出码 101）。
+@track_caller
+fn panic(msg: str) -> never:
+    unsafe:
+        rt_panic(msg._ptr, msg._len, caller_location())
+        unreachable_unchecked()
+## Picks a message in the user's language
+## zh: 按用户的语言选择消息
+fn tr(en: str, zh: str) -> ref str: if unsafe: rt_lang_zh(): zh else: en
+## A placeholder: reports “not implemented yet” and ends the process when execution gets here
+## zh: 占位：运行到这里就报告“尚未实现”并结束
+@track_caller
+fn todo() -> never: panic(tr("not implemented yet", "尚未实现"))
+
+## A failed `assert`
+## zh: `assert` 失败
+@track_caller
+fn assert_failed(what: str, note: str) -> never:
+    if note.is_empty(): panic(tr(f"assertion failed: {what}", f"断言失败：{what}"))
+    else: panic(tr(f"assertion failed: {what}\n  note: {note}", f"断言失败：{what}\n  说明：{note}"))
+## A failed comparison prints the values of both sides
+## zh: 比较失败时把两侧的值都打印出来
+@track_caller
+fn assert_compare_failed[A: Show, B: Show](what: str, a: A, b: B, note: str) -> never:
+    var f = Formatter()
+    f.nested(a)
+    let left = f.finish()
+    var g = Formatter()
+    g.nested(b)
+    let right = g.finish()
+    let extra = if note.is_empty(): "".copy() else: tr(f"\n  note: {note}", f"\n  说明：{note}").copy()
+    panic(tr(f"assertion failed: {what}\n   left: {left}\n  right: {right}{extra}", f"断言失败：{what}\n  左边：{left}\n  右边：{right}{extra}"))
+
+# 编译器在运算检查失败时调用
+@track_caller
+fn overflow_panic(op: str) -> never: panic(tr(f"integer overflow in `{op}`; use `{op}%` if wrapping is intended", f"`{op}` 运算整数溢出；如果就是想环绕，请用 `{op}%`"))
+@track_caller
+fn divide_by_zero() -> never: panic(tr("division by zero", "除数为零"))
+@track_caller
+fn shift_panic() -> never: panic(tr("shift amount is out of range", "移位的位数超出范围"))
+@track_caller
+fn convert_panic(to: str) -> never: panic(tr(f"value does not fit in `{to}`", f"数值超出 `{to}` 的范围"))
+@track_caller
+fn negative_exponent() -> never: panic(tr("integer power needs a non-negative exponent; use a float base for fractions", "整数的幂要求指数不为负；需要小数结果时请用浮点底数"))
+@track_caller
+fn end_of_function() -> never: panic("unreachable")
+## A closure that runs only once starts running: from here on, what it took with it belongs to it, and its environment no longer frees it
+## zh: 只运行一次的闭包开始运行：它带走的值从这时起归它自己，环境不再负责释放
+@track_caller
+fn closure_enter(mut used: bool):
+    if used: panic(tr("this closure owns what it captured and may have used it up, so it cannot run again", "这个闭包拥有它带走的值，可能已经用掉了，所以不能再运行一次"))
+    used = true
+## `main` or a test returned an error
+## zh: `main` 或测试返回了错误
+fn main_failed[E: Show](own e: E) -> never:
+    eprint(f"{tr("error", "错误")}: {e}")
+    unsafe:
+        rt_exit(1)
+        unreachable_unchecked()
+extern fn rt_exit(code: i32)
+extern fn rt_test_number() -> int
+fn rt_test_index() -> int: unsafe: rt_test_number()

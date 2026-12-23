@@ -1,0 +1,68 @@
+# 错误处理、枚举、模式匹配、排序、分组
+import std.fs
+
+enum BankError:
+    NoAccount(id: int)
+    Insufficient(need: int, have: int)
+    Frozen
+impl Show for BankError:
+    fn show(self, mut f: Formatter):
+        match self:
+            case NoAccount(id): f.write(f"没有账户 {id}")
+            case Insufficient(need, have): f.write(f"需要 {need}，只有 {have}")
+            case Frozen: f.write("账户已冻结")
+
+enum Op:
+    Deposit(id: int, amount: int)
+    Withdraw(id: int, amount: int)
+    Transfer(from_: int, to: int, amount: int)
+    Freeze(id: int)
+
+struct Account:
+    id: int
+    owner: str
+    balance: int = 0
+    frozen: bool = false
+    history: List[str] = []
+
+struct Bank:
+    accounts: Map[int, Account]
+    fn _acc(mut self, id: int) -> mut(self) Account!BankError:
+        match self.accounts.get_mut(id):
+            case Some(a): Ok(mut a)
+            case None: raise BankError.NoAccount(id)
+    fn apply(mut self, op: Op) -> ()!BankError:
+        match op:
+            case Deposit(id, n):
+                let a = mut self._acc(id)?
+                a.balance += n
+                a.history.push(f"存 {n}")
+            case Withdraw(id, n):
+                let a = mut self._acc(id)?
+                if a.frozen: raise BankError.Frozen
+                if a.balance < n: raise BankError.Insufficient(n, a.balance)
+                a.balance -= n
+                a.history.push(f"取 {n}")
+            case Transfer(from_, to, n):
+                self._acc(to)?
+                self.apply(Op.Withdraw(from_, n))?
+                self.apply(Op.Deposit(to, n))?
+            case Freeze(id): self._acc(id)?.frozen = true
+        Ok(())
+
+fn main():
+    var bank = Bank([Account(1, "甲", 100), Account(2, "乙")].into_iter().map((own a) => (a.id, a)).to_map())
+    let ops = [Op.Transfer(1, 2, 30), Op.Withdraw(2, 50), Op.Deposit(3, 1), Op.Freeze(1), Op.Withdraw(1, 1), Op.Transfer(2, 1, 5)]
+    var failed: Map[str, int] = {}
+    for op in ops:
+        if let Err(e) = bank.apply(op):
+            print(op, "失败：", e)
+            let kind = match e:
+                case NoAccount(_): "账户"
+                case Insufficient(_, _): "余额"
+                case Frozen: "冻结"
+            failed.entry(kind, 0) += 1
+    var all = bank.accounts.into_iter().map(own (_, a) => a).collect()
+    all.sort_by(a => (-a.balance, ref a.owner))
+    for a in all: print(f"{a.owner:<4}{a.balance:>6}  {a.history.join("、")}")
+    print(failed)

@@ -1,0 +1,13 @@
+# 筛法求素数：顺序与跳跃的内存访问
+import std.math
+import std.os
+
+fn main() -> ()!:
+    let n = int.parse(os.args()[0])?
+    var prime = List.filled(n + 1, true)
+    prime[0] = false
+    prime[1] = false
+    for i in 2..math.isqrt(n) + 1:
+        if prime[i]:
+            for j in (i * i..n + 1).step(i): prime[j] = false
+    print(prime.iter().filter(x => x).count())

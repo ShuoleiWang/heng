@@ -1,0 +1,6 @@
+fn eat(own s: str): print(s)
+
+fn main():
+    let a = "x".copy()
+    if a.len() > 3: eat(a)
+    print(a)  # error: E0400

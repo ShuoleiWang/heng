@@ -1,0 +1,60 @@
+# 遍历朴素的元素得到的是值，不是借用：可以直接收集、保存，之后原来的容器还能改
+from std.collections import Deque
+
+struct P:
+    x: int
+    y: float
+
+fn total(xs: List[int]) -> int: xs.iter().sum()
+fn biggest[T: Ord](xs: List[T]) -> ref T?: xs.iter().max()
+fn kinds[T: Copy](xs: List[T]) -> List[T]: xs.iter().map(x => x.copy()).collect()
+
+fn main():
+    var xs = [3, 1, 2]
+    let big: List[int] = xs.iter().filter(x => x > 1).collect()
+    let back: List[int] = xs.iter().rev().take(2).collect()
+    let pairs: List[(int, int)] = xs.enumerate().collect()
+    let zipped: List[(int, int)] = xs.iter().zip(big.iter()).collect()
+    let set: Set[int] = xs.iter().to_set()
+    print(big, back, pairs, zipped, set, total(big))
+    xs.extend(big.iter())
+    let first = xs.first()
+    let top = xs.iter().max()
+    let small = xs.iter().find(x => x < 2)
+    xs.clear()
+    print(first, top, small, xs)
+
+    var m = {1: 10, 2: 20}
+    let keys: List[int] = m.keys().collect()
+    let values: List[int] = m.values().collect()
+    let items: List[(int, int)] = m.iter().collect()
+    for k, v in m: if v > 10: print(k, v)
+    for k, v in mut m: v += k
+    for v in m.values_mut(): v *= 2
+    m[3] = 0
+    print(keys, values, items, m)
+    var names = {"a": 1, "b": 2}
+    let best: (ref str, int)? = names.iter().max_by((_, v) => v)
+    print(best, names.values().sum())
+    names["c"] = names.get("a") ?? 0
+    print(names)
+    let tags = {1: "一", 2: "二"}
+    for k, v in tags: print(k, v, end=" ")
+    let longest: ref str? = tags.values().max()
+    print(longest)
+
+    var ps = [P(1, 0.5), P(2, 1.5)]
+    let far: List[P] = ps.iter().filter(p => p.y > 1.0).collect()
+    ps.clear()
+    print(far, ps)
+    var d: Deque[int] = Deque()
+    for i in 0..5: d.push(i)
+    let even: List[int] = d.iter().filter(x => x % 2 == 0).collect()
+    d.clear()
+    print(even, d)
+    print(biggest([1, 5, 2]), biggest(["x", "y"]), kinds([1, 2]), kinds(["q"]))
+
+    # 借用的借用只留一层
+    let words = "b a c".split(" ").collect()
+    let sorted: List[ref str] = words.iter().filter(w => w != "c").collect()
+    print(sorted, words)

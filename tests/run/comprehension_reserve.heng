@@ -1,0 +1,18 @@
+# 列表推导按元素个数预留空间，结果和逐个 push 完全一样
+fn risky(x: int) -> int!: if x > 3: raise "停" else: x * 2
+# 范围极大，但第 5 个就结束：不能一开始就把内存用光
+fn early() -> List[int]!: Ok([risky(x)? for x in 0..1 << 60])
+fn boxes(n: int) -> List[Box[int]]: [Box(i) for i in 0..n]
+
+fn main() -> ()!:
+    print([x * x for x in 0..5], [x for x in 3..0], [x for x in 0..=3], [x for x in u8(250)..=255], [x for x in i8(-3)..2])
+    print([x + 1 for x in [1, 2, 3]], [c for c in "héllo"], [(i, x.copy()) for i, x in ["a", "b"].iter().enumerate()])
+    print([x for x in 0..10 if x % 3 == 0], [(a, b) for a in 0..3 for b in 0..a])
+    print([[j for j in 0..i] for i in 0..4])
+    print(early().unwrap_err(), {x % 3 for x in 0..10}, {x: x * x for x in 0..3})
+    var it = [1, 2, 3, 4].iter()
+    it.next()
+    print([x for x in mut it], [k.len() for k in {"a": 1, "bc": 2}.keys()])
+    print(boxes(3), boxes(0), boxes(1000).len())
+    let grid = [[r * 10 + c for c in 0..3] for r in 0..3]
+    print([x for row in grid for x in row], [row[1] for row in grid])

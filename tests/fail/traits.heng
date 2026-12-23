@@ -1,0 +1,17 @@
+trait Animal:
+    fn sound(self) -> str
+struct Dog: name: str
+struct Rock: weight: int
+impl Animal for Dog:
+    fn sound(self) -> str: f"{self.name}: 汪"
+
+fn hear[T: Animal](x: T): print(x.sound())
+fn main():
+    hear(Dog("阿黄"))
+    hear(Rock(3))  # error: E0305
+    let a: dyn Animal = Dog("b") as dyn Animal
+    let b: dyn Animal = Dog("c")  # 只是借来看，不分配内存
+    let l: List[dyn Animal] = [Dog("c")]  # error: E0308
+    let c = Rock(1) as dyn Animal  # error: E0305
+    let d: Box[dyn Animal] = Box(Dog("d"))  # error: E0308
+    print(a.sound())

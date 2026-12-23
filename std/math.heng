@@ -1,0 +1,170 @@
+## Mathematical functions and constants.
+##
+## The most common ones, such as `sqrt`, `floor` and `abs`, are also methods: `x.sqrt()`.
+## zh: 数学函数与常数。
+##
+## `sqrt`、`floor`、`abs` 等最常用的也可以直接写成方法：`x.sqrt()`。
+from std.core.intrinsics import fma as _fma, copysign as _copysign
+from std.core.panic import tr
+
+const PI: float = 3.141592653589793
+const TAU: float = 6.283185307179586
+const E: float = 2.718281828459045
+const INF: float = 1.0 / 0.0
+const NAN: float = 0.0 / 0.0
+
+@symbol("sin")
+extern fn _sin(x: float) -> float
+@symbol("cos")
+extern fn _cos(x: float) -> float
+@symbol("tan")
+extern fn _tan(x: float) -> float
+@symbol("asin")
+extern fn _asin(x: float) -> float
+@symbol("acos")
+extern fn _acos(x: float) -> float
+@symbol("atan")
+extern fn _atan(x: float) -> float
+@symbol("atan2")
+extern fn _atan2(y: float, x: float) -> float
+@symbol("sinh")
+extern fn _sinh(x: float) -> float
+@symbol("cosh")
+extern fn _cosh(x: float) -> float
+@symbol("tanh")
+extern fn _tanh(x: float) -> float
+@symbol("exp")
+extern fn _exp(x: float) -> float
+@symbol("expm1")
+extern fn _expm1(x: float) -> float
+@symbol("log")
+extern fn _log(x: float) -> float
+@symbol("log2")
+extern fn _log2(x: float) -> float
+@symbol("log10")
+extern fn _log10(x: float) -> float
+@symbol("log1p")
+extern fn _log1p(x: float) -> float
+@symbol("pow")
+extern fn _pow(x: float, y: float) -> float
+@symbol("cbrt")
+extern fn _cbrt(x: float) -> float
+@symbol("hypot")
+extern fn _hypot(x: float, y: float) -> float
+@symbol("tgamma")
+extern fn _gamma(x: float) -> float
+
+fn sqrt(x: float) -> float: x.sqrt()
+fn cbrt(x: float) -> float: unsafe: _cbrt(x)
+## The hypotenuse for legs x and y
+## zh: 直角边为 x、y 时斜边的长度
+fn hypot(x: float, y: float) -> float: unsafe: _hypot(x, y)
+
+fn sin(x: float) -> float: unsafe: _sin(x)
+fn cos(x: float) -> float: unsafe: _cos(x)
+fn tan(x: float) -> float: unsafe: _tan(x)
+fn asin(x: float) -> float: unsafe: _asin(x)
+fn acos(x: float) -> float: unsafe: _acos(x)
+fn atan(x: float) -> float: unsafe: _atan(x)
+## The angle of the point (x, y); note that y comes first
+## zh: 点 (x, y) 的方位角；注意参数顺序是先 y 后 x
+fn atan2(y: float, x: float) -> float: unsafe: _atan2(y, x)
+fn sinh(x: float) -> float: unsafe: _sinh(x)
+fn cosh(x: float) -> float: unsafe: _cosh(x)
+fn tanh(x: float) -> float: unsafe: _tanh(x)
+## Degrees to radians
+## zh: 角度转弧度
+fn radians(deg: float) -> float: deg * (PI / 180.0)
+## Radians to degrees
+## zh: 弧度转角度
+fn degrees(rad: float) -> float: rad * (180.0 / PI)
+
+## e to the power of x
+## zh: e 的 x 次方
+fn exp(x: float) -> float: unsafe: _exp(x)
+## `exp(x) - 1`, more accurate when x is small
+## zh: `exp(x) - 1`，x 很小时更精确
+fn expm1(x: float) -> float: unsafe: _expm1(x)
+## The natural logarithm
+## zh: 自然对数
+fn ln(x: float) -> float: unsafe: _log(x)
+## `ln(1 + x)`, more accurate when x is small
+## zh: `ln(1 + x)`，x 很小时更精确
+fn ln1p(x: float) -> float: unsafe: _log1p(x)
+fn log2(x: float) -> float: unsafe: _log2(x)
+fn log10(x: float) -> float: unsafe: _log10(x)
+## The logarithm to a base
+## zh: 以 base 为底的对数
+fn log(x: float, base: float) -> float: ln(x) / ln(base)
+fn pow(x: float, y: float) -> float: unsafe: _pow(x, y)
+## The gamma function: `gamma(n + 1)` is the factorial of n
+## zh: 伽马函数：`gamma(n + 1)` 是 n 的阶乘
+fn gamma(x: float) -> float: unsafe: _gamma(x)
+## `a * b + c`, rounded only once
+## zh: `a * b + c`，只舍入一次
+fn mul_add(a: float, b: float, c: float) -> float: _fma(a, b, c)
+fn copysign(x: float, sign: float) -> float: _copysign(x, sign)
+## Interpolates between a and b by the fraction t
+## zh: a 到 b 之间按比例 t 插值
+fn lerp(a: float, b: float, t: float) -> float: a + (b - a) * t
+## Whether two numbers are close enough
+## zh: 两数是否足够接近
+fn is_close(a: float, b: float, rel: float = 1e-9, tol: float = 0.0) -> bool: a == b or (a - b).abs() <= (rel * a.abs().max(b.abs())).max(tol)
+
+## The greatest common divisor
+## zh: 最大公约数
+fn gcd(a: int, b: int) -> int:
+    var (x, y) = (a.abs(), b.abs())
+    while y != 0: x, y = y, x % y
+    x
+## The least common multiple
+## zh: 最小公倍数
+fn lcm(a: int, b: int) -> int: if a == 0 or b == 0: 0 else: (a // gcd(a, b) * b).abs()
+## Integer square root: the largest integer r with r * r <= n
+## zh: 整数平方根：满足 r * r <= n 的最大整数 r
+fn isqrt(n: int) -> int:
+    if n < 0: panic(tr("isqrt needs a non-negative number", "isqrt 要求非负整数"))
+    # 浮点结果最多差 1，再用整数修正；用除法比较以免溢出
+    var r = int(sqrt(float(n)))
+    while r > 0 and r > n // r: r -= 1
+    while r + 1 <= n // (r + 1): r += 1
+    r
+## The factorial of n, which can be 20 at most
+## zh: n 的阶乘，n 不能超过 20
+fn factorial(n: int) -> int:
+    if n < 0: panic(tr("factorial needs a non-negative number", "阶乘要求非负整数"))
+    var r = 1
+    for i in 2..n + 1: r *= i
+    r
+## The number of ways to choose k out of n
+## zh: 从 n 个里取 k 个的组合数
+fn comb(n: int, k: int) -> int:
+    if k < 0 or k > n: return 0
+    let k = k.min(n - k)
+    var r = 1
+    for i in 0..k: r = r * (n - i) // (i + 1)
+    r
+## Modular power: base ** exp % m; does not overflow when m is at most 2 ** 31
+## zh: 模意义下的幂：base ** exp % m；m 不超过 2 ** 31 时不会溢出
+fn pow_mod(base: int, exp: int, m: int) -> int:
+    var (r, b, e) = (1 % m, base % m, exp)
+    while e > 0:
+        if e % 2 == 1: r = r * b % m
+        b = b * b % m
+        e //= 2
+    r
+## The arithmetic mean; None for an empty list
+## zh: 算术平均数；空列表为 None
+fn mean(xs: List[float]) -> float?: if xs.is_empty(): None else: Some(xs.iter().sum() / float(xs.len()))
+## The median
+## zh: 中位数
+fn median(xs: List[float]) -> float?:
+    if xs.is_empty(): return None
+    let v = xs.sorted()
+    let m = v.len() // 2
+    Some(if v.len() % 2 == 1: v[m] else: (v[m - 1] + v[m]) / 2.0)
+## The standard deviation of the whole population
+## zh: 总体标准差
+fn stddev(xs: List[float]) -> float?:
+    let m = mean(xs)?
+    Some(xs.iter().map(x => (x - m) * (x - m)).sum().sqrt() / float(xs.len()).sqrt())

@@ -1,0 +1,40 @@
+# 煎饼翻转：小数组的反复下标访问
+import std.os
+
+fn fannkuch(n: int) -> (int, int):
+    var p = (0..n).iter().collect()
+    var q = List.filled(n, 0)
+    var count = List.filled(n, 0)
+    var (checksum, most, r, even) = (0, 0, n, true)
+    while true:
+        while r != 1:
+            count[r - 1] = r
+            r -= 1
+        q.clear()
+        q.extend_from(p)
+        var flips = 0
+        while q[0] != 0:
+            var (i, j) = (0, q[0])
+            while i < j:
+                q.swap(i, j)
+                i += 1
+                j -= 1
+            flips += 1
+        most = most.max(flips)
+        checksum += if even: flips else: -flips
+        # 下一个排列
+        while true:
+            if r == n: return (checksum, most)
+            let first = p[0]
+            for i in 0..r: p[i] = p[i + 1]
+            p[r] = first
+            count[r] -= 1
+            if count[r] > 0: break
+            r += 1
+        even = not even
+
+fn main() -> ()!:
+    let n = int.parse(os.args()[0])?
+    let (sum, most) = fannkuch(n)
+    print(sum)
+    print(f"Pfannkuchen({n}) = {most}")

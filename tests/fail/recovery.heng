@@ -1,0 +1,42 @@
+# 写坏的一行只报一个错误，前后的声明、条件和变量仍然有效
+struct W:
+    n: int
+    fn a(self) -> int: self.n +  # error: E0100
+    fn b(self) -> int: 3
+    fn c(self) -> str: f"{if 1: 2 else: 3}"  # error: E0124
+
+fn f(x: int) -> int:
+    if x > 1: 2 +  # error: E0100
+    else: 3
+fn g(x: int) -> str:
+    let y = if x > 1: "a" + else: "b"  # error: E0100
+    y
+fn h(x: int) -> str:
+    match x:
+        case 1: "a" +  # error: E0100
+        case 2: ("b"  # error: E0010
+        case _: "c"
+fn k(xs: List[int]) -> int:
+    var n = xs.  # error: E0116
+    for x in xs: n += x.  # error: E0116
+    n
+fn m(xs: List[int]) -> int:
+    let n = xs.map((x) => x + ).sum()  # error: E0100
+    n
+fn q(xs: List[int]) -> int:
+    if xs.len() > 3: return 3 *  # error: E0100
+    4
+
+fn main():
+    let w = W(3)
+    print(w.a(), w.b(), w.c())
+    if w.n > 2: print(1 +)  # error: E0100
+    elif w.n > 3: print(3)
+    else: print(4)
+    for i in 0..3: print(i +)  # error: E0100
+    let add = (x: int) => x +  # error: E0100
+    print(add(3), f(3), g(3), h(3), k([]), m([]), q([]))
+    let long = 1 +
+        2 *
+        3
+    print(long)

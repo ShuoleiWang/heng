@@ -1,0 +1,48 @@
+# 别的语言的写法：每处只报一个错误，后面的代码照常检查
+class Point:  # error: E0125
+    x: int
+    y: int
+
+pub fn first(xs: List<int>) -> int: xs[0]  # error: E0125
+def half(n: int) -> int: n // 2  # error: E0125
+fn pair(int a, str b) -> str: f"{a}{b}"  # error: E0125
+// 注释 error  # error: E0125
+
+fn main():
+    var n = 1
+    n++  # error: E0125
+    n--  # error: E0125
+    if n > 1 && n < 5 || n == 9: print(n)  # error: E0125
+    if n === 1 then print(n)  # error: E0125
+    let big = n > 2 ? 1 : 0  # error: E0125
+    let small = 1 if n > 2 else 0  # error: E0125
+    let p = new Point(1, 2)  # error: E0125
+    let q = Point { x: 1, y: 2 }  # error: E0125
+    let r = Point(x: 1, y: 2)  # error: E0125
+    print(big, small, p, q, r->x, r::y)  # error: E0125
+    let f = |a: int| a + 1  # error: E0125
+    let g = lambda a: a + 1  # error: E0125
+    print(f(1), g(2))
+    int k = 3  # error: E0125
+    m := 4  # error: E0113
+    const z = 5  # error: E0125
+    let ms: Map<str, List<int>> = {}  # error: E0125
+    let ns: int[] = [k, m, z]  # error: E0125
+    print(ms, ns, pair(1, "a"), half(first(ns)))
+    foreach v in ns: print(v)  # error: E0125
+    switch n:  # error: E0125
+        case 1: print("一")
+        default: print("其他")  # error: E0125
+    loop:  # error: E0125
+        break
+    try:  # error: E0125
+        print(1)
+    except Error as e:
+        print(2)
+    with open("f") as h:  # error: E0125
+        print(h)
+    del n  # error: E0125
+    print "x"  # error: E0125
+    print!("x")  # error: E0125
+    let last: int = "照常检查"  # error: E0308
+    print(last);  # error: E0003

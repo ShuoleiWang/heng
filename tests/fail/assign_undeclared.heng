@@ -1,0 +1,9 @@
+# 在闭包里给没有声明过的变量赋值，之后在外面使用
+fn main():
+    [1, 2].iter().each(x => total = x)  # error: E0230
+    print(total)
+    [1].iter().each(x =>
+        (a, count) = (x, x)  # error: E0230
+        count += 1  # error: E0318
+    )
+    print(count, a)

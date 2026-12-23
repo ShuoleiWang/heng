@@ -1,0 +1,27 @@
+[package]
+name = "heng"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+repository = "https://github.com/ShuoleiWang/heng"
+description = "Heng 衡, a programming language with visible costs and invisible ceremony: compiler, standard library, debugger, package manager and language server"
+build = "build.rs"
+
+[[bin]]
+name = "heng"
+path = "src/main.rs"
+
+# 刻意保持零第三方依赖：整个工具链离线可构建，供应链只有 rustc 和 LLVM。
+[dependencies]
+
+[profile.release]
+opt-level = 3
+strip = "debuginfo"
+
+[profile.dev]
+opt-level = 1
+
+[[test]]
+name = "suite"
+path = "tests/suite.rs"

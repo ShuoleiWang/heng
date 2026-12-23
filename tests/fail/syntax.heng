@@ -1,0 +1,8 @@
+struct P:
+    a: int
+fn f(x: int?) -> int:
+    let Some(y) = x else: print("no")  # error: E0357
+    y
+fn g(r: int) -> int: *r  # error: E0356
+fn main():
+    print(f(Some(1)), g(2))

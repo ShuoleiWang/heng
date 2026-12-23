@@ -1,0 +1,28 @@
+# 存着具体类型的变量，不能当作 `dyn` 借出去修改
+trait Nm:
+    fn nm(self) -> str
+    fn add(mut self, s: str)
+struct P:
+    name: str
+impl Nm for P:
+    fn nm(self) -> str: self.name.copy()
+    fn add(mut self, s: str): self.name += s
+fn inc(mut n: u8): n += 1
+fn grow(mut x: dyn Nm): x.add("!")
+fn both[T: Nm](mut x: T): x.add("?")
+
+fn main():
+    let n = 3
+    inc(mut n as u8)  # error: E0337
+    inc(mut u8(n))
+    var p = P("a")
+    grow(mut p)  # error: E0308
+    grow(p)  # error: E0308
+    grow(mut p as dyn Nm)  # error: E0337
+    let r: mut dyn Nm = mut p  # error: E0308
+    both(mut p)
+    var d = p as dyn Nm
+    grow(mut d)
+    both(mut d)
+    let q: ref dyn Nm = ref d
+    print(q.nm())

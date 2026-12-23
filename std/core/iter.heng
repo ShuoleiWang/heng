@@ -1,0 +1,383 @@
+## An iterator: lazy, without allocations, and as fast as a hand-written loop once compiled.
+## zh: 迭代器：惰性、零分配、编译后与手写循环相同。
+trait Iterator[Item]:
+    ## The next element; None at the end
+    ## zh: 给出下一个元素；结束后返回 None
+    fn next(mut self) -> Item?
+    ## Roughly how many elements remain, used to reserve space
+    ## zh: 剩余元素的大致个数，用来预先分配空间
+    fn size_hint(self) -> int: 0
+    # 这种迭代器的 size_hint 恰好等于剩余个数，并且实现了 _next_in：
+    # zip 和 collect 据此只在循环开头判断一次，内层循环才能向量化
+    fn _exact() -> bool: false
+    # 已知还有元素时取下一个
+    unsafe fn _next_in(mut self) -> Item: self.next().unwrap()
+
+    ## Transforms each element
+    ## zh: 逐个变换
+    fn map[U](own self, own f: fn(own Item) -> U) -> MapIter[Self, Item, U]: MapIter[Self, Item, U]._new(self, f)
+    ## Keeps only the elements that satisfy a condition
+    ## zh: 只留下满足条件的
+    fn filter(own self, own f: fn(Item) -> bool) -> FilterIter[Self, Item]: FilterIter[Self, Item]._new(self, f)
+    ## Transforms and drops the None results
+    ## zh: 变换并丢掉 None
+    fn filter_map[U](own self, own f: fn(own Item) -> U?) -> FilterMapIter[Self, Item, U]: FilterMapIter[Self, Item, U]._new(self, f)
+    ## Adds an index, starting at 0
+    ## zh: 配上从 0 开始的序号
+    fn enumerate(own self) -> EnumerateIter[Self]: EnumerateIter[Self]._new(self)
+    ## Pairs up with another iterator; ends with the shorter one
+    ## zh: 与另一个迭代器配对，短的先结束
+    fn zip[J: Iterator[B], B](own self, own other: J) -> ZipIter[Self, J]:
+        let n = if Self._exact() and J._exact(): self.size_hint().min(other.size_hint()) else: 0
+        ZipIter[Self, J]._new(self, other, n)
+    fn chain[J: Iterator[Item]](own self, own other: J) -> ChainIter[Self, J]: ChainIter[Self, J]._new(self, other)
+    fn take(own self, n: int) -> TakeIter[Self]: TakeIter[Self]._new(self, n)
+    fn skip(own self, n: int) -> SkipIter[Self]: SkipIter[Self]._new(self, n)
+    fn take_while(own self, own f: fn(Item) -> bool) -> TakeWhileIter[Self, Item]: TakeWhileIter[Self, Item]._new(self, f)
+    fn skip_while(own self, own f: fn(Item) -> bool) -> SkipWhileIter[Self, Item]: SkipWhileIter[Self, Item]._new(self, f)
+    ## Takes every n-th element
+    ## zh: 每隔 n 个取一个
+    fn step(own self, n: int) -> StepIter[Self]: StepIter[Self]._new(self, n)
+
+    ## Collects into a list
+    ## zh: 收集成列表
+    fn collect(own self) -> List[Item]:
+        var it = self
+        var out = List[Item].with_capacity(it.size_hint())
+        if Self._exact(): while let Some(x) = it.next(): out._push_within(x)
+        else: while let Some(x) = it.next(): out.push(x)
+        out
+    fn to_set(own self) -> Set[Item] where Item: Hash:
+        var it = self
+        var out = Set[Item]()
+        while let Some(x) = it.next(): _ = out.add(x)
+        out
+    ## Makes a map from a sequence of (key, value)
+    ## zh: 由 (键, 值) 序列得到映射
+    fn to_map[K: Hash, V](own self) -> Map[K, V] where Item: _Pair[K, V]:
+        var it = self
+        var out = Map[K, V]()
+        while let Some(x) = it.next():
+            let (k, v) = x.split_pair()
+            out.set_at(k, v)
+        out
+    fn each(own self, f: fn(own Item)):
+        var it = self
+        while let Some(x) = it.next(): f(x)
+    ## Combines the elements one by one, starting from an initial value
+    ## zh: 从初值开始逐个合并
+    fn fold[A](own self, own init: A, f: fn(own A, own Item) -> A) -> A:
+        var it = self
+        var acc = init
+        while let Some(x) = it.next(): acc = f(acc, x)
+        acc
+    fn count(own self) -> int:
+        var it = self
+        var n = 0
+        while it.next().is_some(): n += 1
+        n
+    fn sum[N](own self) -> N where Item: Sum[N]:
+        var it = self
+        var acc: N = Item.sum_zero()
+        while let Some(x) = it.next(): acc = x.sum_into(acc)
+        acc
+    fn min(own self) -> Item? where Item: Ord:
+        var it = self
+        var best = it.next()?
+        while let Some(x) = it.next(): if x.cmp(best) < 0: best = x
+        best
+    fn max(own self) -> Item? where Item: Ord:
+        var it = self
+        var best = it.next()?
+        while let Some(x) = it.next(): if x.cmp(best) > 0: best = x
+        best
+    ## The element with the smallest key: `people.iter().min_by(p => p.age)`
+    ## zh: 键最小的元素：`people.iter().min_by(p => p.age)`
+    @lending
+    fn min_by[K: Ord](own self, f: fn(Item) -> K) -> Item?:
+        var it = self
+        var best = it.next()?
+        while let Some(x) = it.next(): if f(x).cmp(f(best)) < 0: best = x
+        best
+    @lending
+    fn max_by[K: Ord](own self, f: fn(Item) -> K) -> Item?:
+        var it = self
+        var best = it.next()?
+        while let Some(x) = it.next(): if f(x).cmp(f(best)) > 0: best = x
+        best
+    fn any(own self, f: fn(Item) -> bool) -> bool:
+        var it = self
+        while let Some(x) = it.next(): if f(x): return true
+        false
+    fn all(own self, f: fn(Item) -> bool) -> bool:
+        var it = self
+        while let Some(x) = it.next(): if not f(x): return false
+        true
+    fn find(own self, f: fn(Item) -> bool) -> Item?:
+        var it = self
+        while let Some(x) = it.next(): if f(x): return Some(x)
+        None
+    ## The index of the first element that satisfies a condition
+    ## zh: 第一个满足条件的元素的序号
+    fn position(own self, f: fn(Item) -> bool) -> int?:
+        var it = self
+        var i = 0
+        while let Some(x) = it.next():
+            if f(x): return Some(i)
+            i += 1
+        None
+    fn nth(own self, n: int) -> Item?:
+        var it = self
+        for _ in 0..n: _ = it.next()?
+        it.next()
+    fn last(own self) -> Item?:
+        var it = self
+        var r = it.next()?
+        while let Some(x) = it.next(): r = x
+        r
+    fn join(own self, sep: str) -> str where Item: Show:
+        var it = self
+        var f = Formatter()
+        var first = true
+        while let Some(x) = it.next():
+            if not first: f.write(sep)
+            first = false
+            x.show(mut f)
+        f.finish()
+
+trait _Pair[K, V]:
+    fn split_pair(own self) -> (K, V)
+impl[K, V] _Pair[K, V] for (K, V):
+    fn split_pair(own self) -> (K, V): self
+
+@unique
+struct MapIter[I, T, U]:
+    _it: I
+    _f: fn(own T) -> U
+    fn _new(own it: I, own f: fn(own T) -> U) -> Self: Self(it, f)
+impl[I: Iterator[T], T, U] Iterator[U] for MapIter[I, T, U]:
+    fn next(mut self) -> U?: if let Some(x) = self._it.next(): Some((self._f)(x)) else: None
+    fn size_hint(self) -> int: self._it.size_hint()
+    fn _exact() -> bool: I._exact()
+    unsafe fn _next_in(mut self) -> U: (self._f)(self._it._next_in())
+
+@unique
+struct FilterIter[I, T]:
+    _it: I
+    _f: fn(T) -> bool
+    fn _new(own it: I, own f: fn(T) -> bool) -> Self: Self(it, f)
+impl[I: Iterator[T], T] Iterator[T] for FilterIter[I, T]:
+    fn next(mut self) -> T?:
+        while let Some(x) = self._it.next(): if (self._f)(x): return Some(x)
+        None
+
+@unique
+struct FilterMapIter[I, T, U]:
+    _it: I
+    _f: fn(own T) -> U?
+    fn _new(own it: I, own f: fn(own T) -> U?) -> Self: Self(it, f)
+impl[I: Iterator[T], T, U] Iterator[U] for FilterMapIter[I, T, U]:
+    fn next(mut self) -> U?:
+        while let Some(x) = self._it.next(): if let Some(y) = (self._f)(x): return Some(y)
+        None
+
+@unique
+struct EnumerateIter[I]:
+    _it: I
+    _i: int
+    fn _new(own it: I) -> Self: Self(it, 0)
+impl[I: Iterator[T], T] Iterator[(int, T)] for EnumerateIter[I]:
+    fn next(mut self) -> (int, T)?:
+        let i = self._i
+        self._i = i +% 1
+        if let Some(x) = self._it.next(): Some((i, x)) else: None
+    fn size_hint(self) -> int: self._it.size_hint()
+    fn _exact() -> bool: I._exact()
+    unsafe fn _next_in(mut self) -> (int, T):
+        let i = self._i
+        self._i = i +% 1
+        (i, self._it._next_in())
+
+@unique
+struct ZipIter[I, J]:
+    _a: I
+    _b: J
+    _n: int  # 两边都知道长度时，还剩多少对
+    fn _new(own a: I, own b: J, n: int) -> Self: Self(a, b, n)
+impl[I: Iterator[A], J: Iterator[B], A, B] Iterator[(A, B)] for ZipIter[I, J]:
+    fn next(mut self) -> (A, B)?:
+        if I._exact() and J._exact():
+            if self._n == 0: return None
+            return Some(unsafe: self._next_in())
+        if let Some(a) = self._a.next(): if let Some(b) = self._b.next(): return Some((a, b))
+        None
+    fn size_hint(self) -> int: if I._exact() and J._exact(): self._n else: self._a.size_hint()
+    fn _exact() -> bool: I._exact() and J._exact()
+    unsafe fn _next_in(mut self) -> (A, B):
+        self._n -%= 1
+        (self._a._next_in(), self._b._next_in())
+
+@unique
+struct ChainIter[I, J]:
+    _a: I
+    _b: J
+    _first: bool
+    fn _new(own a: I, own b: J) -> Self: Self(a, b, true)
+impl[I: Iterator[T], J: Iterator[T], T] Iterator[T] for ChainIter[I, J]:
+    fn next(mut self) -> T?:
+        if self._first:
+            if let Some(x) = self._a.next(): return Some(x)
+            self._first = false
+        self._b.next()
+    fn size_hint(self) -> int: self._a.size_hint() + self._b.size_hint()
+
+@unique
+struct TakeIter[I]:
+    _it: I
+    _n: int
+    fn _new(own it: I, n: int) -> Self: Self(it, n)
+impl[I: Iterator[T], T] Iterator[T] for TakeIter[I]:
+    fn next(mut self) -> T?:
+        if self._n <= 0: return None
+        self._n -= 1
+        self._it.next()
+
+@unique
+struct SkipIter[I]:
+    _it: I
+    _n: int
+    fn _new(own it: I, n: int) -> Self: Self(it, n)
+impl[I: Iterator[T], T] Iterator[T] for SkipIter[I]:
+    fn next(mut self) -> T?:
+        while self._n > 0:
+            self._n -= 1
+            if self._it.next().is_none(): return None
+        self._it.next()
+
+@unique
+struct TakeWhileIter[I, T]:
+    _it: I
+    _f: fn(T) -> bool
+    _done: bool
+    fn _new(own it: I, own f: fn(T) -> bool) -> Self: Self(it, f, false)
+impl[I: Iterator[T], T] Iterator[T] for TakeWhileIter[I, T]:
+    fn next(mut self) -> T?:
+        if self._done: return None
+        if let Some(x) = self._it.next(): if (self._f)(x): return Some(x)
+        self._done = true
+        None
+
+@unique
+struct SkipWhileIter[I, T]:
+    _it: I
+    _f: fn(T) -> bool
+    _started: bool
+    fn _new(own it: I, own f: fn(T) -> bool) -> Self: Self(it, f, false)
+impl[I: Iterator[T], T] Iterator[T] for SkipWhileIter[I, T]:
+    fn next(mut self) -> T?:
+        while let Some(x) = self._it.next():
+            if self._started or not (self._f)(x):
+                self._started = true
+                return Some(x)
+        None
+
+@unique
+struct StepIter[I]:
+    _it: I
+    _n: int
+    _first: bool
+    fn _new(own it: I, n: int) -> Self: Self(it, n, true)
+impl[I: Iterator[T], T] Iterator[T] for StepIter[I]:
+    fn next(mut self) -> T?:
+        if self._first: self._first = false
+        else:
+            for _ in 1..self._n: if self._it.next().is_none(): return None
+        self._it.next()
+
+# ---------------------------------------------------------------- 区间
+
+## A range of integers: `a..b` (without b) or `a..=b` (with b)
+## zh: 整数区间 `a..b`（不含 b）或 `a..=b`（含 b）
+struct Range:
+    start: int
+    end: int
+
+    fn len(self) -> int: if self.end > self.start: self.end - self.start else: 0
+    fn is_empty(self) -> bool: self.end <= self.start
+    fn contains(self, x: int) -> bool: x >= self.start and x < self.end
+    fn iter(self) -> RangeIter: RangeIter._new(self.start, self.end)
+    ## Counts backwards
+    ## zh: 倒着数
+    fn rev(self) -> RangeRev: RangeRev._new(self.start, self.end)
+    ## Advances by n each time
+    ## zh: 每次前进 n
+    fn step(self, n: int) -> RangeStep:
+        if n <= 0: panic(tr("step must be positive; use `.rev()` to count down", "步长必须是正数；倒着数请用 `.rev()`"))
+        RangeStep._new(self.start, self.end, n)
+impl Show for Range:
+    fn show(self, mut f: Formatter):
+        self.start.show(mut f)
+        f.write("..")
+        self.end.show(mut f)
+@unique
+struct RangeIter:
+    _i: int
+    _end: int
+    fn _new(a: int, b: int) -> Self: Self(a, b)
+impl Iterator[int] for RangeIter:
+    fn next(mut self) -> int?:
+        let i = self._i
+        if i >= self._end: return None
+        self._i = i +% 1
+        Some(i)
+    fn size_hint(self) -> int: if self._end > self._i: self._end - self._i else: 0
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> int:
+        let i = self._i
+        self._i = i +% 1
+        i
+@unique
+struct RangeRev:
+    _start: int
+    _i: int
+    fn _new(a: int, b: int) -> Self: Self(a, b)
+impl Iterator[int] for RangeRev:
+    fn next(mut self) -> int?:
+        if self._i <= self._start: return None
+        self._i = self._i -% 1
+        Some(self._i)
+    fn size_hint(self) -> int: if self._i > self._start: self._i - self._start else: 0
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> int:
+        self._i = self._i -% 1
+        self._i
+@unique
+struct RangeStep:
+    _i: int
+    _left: int  # 还剩几个。先算好个数，循环的次数就是已知的，优化器能展开和向量化
+    _n: int
+    fn _new(a: int, b: int, n: int) -> Self:
+        if b <= a: return Self(a, 0, n)
+        let k = ((b -% a) as u64 - 1) // (n as u64)
+        Self(a, k.min(0x7FFF_FFFF_FFFF_FFFE) as int + 1, n)
+impl Iterator[int] for RangeStep:
+    fn next(mut self) -> int?:
+        if self._left <= 0: None else: Some(unsafe: self._next_in())
+    fn size_hint(self) -> int: self._left
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> int:
+        let i = self._i
+        self._i = i +% self._n
+        self._left = self._left -% 1
+        i
+
+impl[T] List[T]:
+    ## `for i, x in xs.enumerate():`
+    ## zh: `for i, x in xs.enumerate():`
+    fn enumerate(self) -> EnumerateIter[ListIter[T]]: self.iter().enumerate()
+    ## `for x in xs.rev():`
+    ## zh: `for x in xs.rev():`
+    fn rev(self) -> ListRev[T]: self.iter().rev()
+    ## `for a, b in xs.zip(ys):`
+    ## zh: `for a, b in xs.zip(ys):`
+    fn zip[U](self, other: List[U]) -> ref(self, other) ZipIter[ListIter[T], ListIter[U]]: self.iter().zip(other.iter())

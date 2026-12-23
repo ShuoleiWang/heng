@@ -1,0 +1,24 @@
+# Integration tests: use the module of the package from outside
+import std.fs
+import std.path
+from todo.store import Store, Priority
+
+test "saves and loads":
+    let dir = fs.make_temp_dir("todo")?
+    let file = path.join(dir, "list.json")
+    var s = Store.load(file)?
+    s.add("Buy milk", Priority.High, ["home"])
+    s.add("Write the docs", Priority.Normal, [])
+    s.finish(2)?
+    s.save(file)?
+    let back = Store.load(file)?
+    assert back.tasks == s.tasks
+    fs.remove_all(dir)?
+
+test "a broken file is an error":
+    let dir = fs.make_temp_dir("todo")?
+    let file = path.join(dir, "list.json")
+    fs.write(file, "[{\"id\": 1}]")?
+    let e = Store.load(file).unwrap_err()
+    assert "title" in e.message(), str(e)
+    fs.remove_all(dir)?

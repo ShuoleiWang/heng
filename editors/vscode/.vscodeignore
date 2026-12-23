@@ -1,0 +1,9 @@
+**
+!package.json
+!package.nls*.json
+!README.md
+!language-configuration.json
+!snippets.json
+!dist/extension.js
+!syntaxes/*.json
+!images/*

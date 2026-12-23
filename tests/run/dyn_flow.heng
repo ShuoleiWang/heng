@@ -1,0 +1,57 @@
+# `dyn` 值里不会带着借用，所以可以随意存、换、交出去
+trait Nm:
+    fn nm(self) -> str
+struct P:
+    name: str
+impl Nm for P:
+    fn nm(self) -> str: self.name.copy()
+struct H:
+    f: fn() -> str
+impl Nm for H:
+    fn nm(self) -> str: (self.f)()
+
+fn set(mut x: dyn Nm, own v: dyn Nm): x = v
+fn put(mut xs: List[dyn Nm], own v: dyn Nm): xs.push(v)
+struct Keep:
+    v: dyn Nm
+    fn new(own v: dyn Nm) -> Self: Self(v)
+    fn change(mut self, own v: dyn Nm) -> dyn Nm: replace(mut self.v, v)
+fn sw(mut a: dyn Nm, mut b: dyn Nm): swap(mut a, mut b)
+struct App:
+    all: List[dyn Nm]
+    fn new() -> Self: Self([])
+    # 闭包装进 `dyn` 存起来：调用者交来的闭包不能带着借用
+    fn on(mut self, own f: fn() -> str): self.all.push(H(f) as dyn Nm)
+    fn keep[T: Nm](mut self, own v: T): self.all.push(v as dyn Nm)
+    fn first(self) -> ref dyn Nm: self.all[0]
+trait Reg:
+    fn reg(mut self, own f: fn() -> str)
+impl Reg for App:
+    fn reg(mut self, own f: fn() -> str): self.on(f)
+fn outer(own f: fn() -> str, mut x: dyn Nm): x = H(f) as dyn Nm
+
+fn main():
+    var d = P("a") as dyn Nm
+    set(mut d, P("b") as dyn Nm)
+    var k = Keep(P("c") as dyn Nm)
+    let o = k.change(d)
+    var x = P("x") as dyn Nm
+    sw(mut x, mut k.v)
+    let s = "own".repeat(2)
+    set(mut k.v, H(own () => s.copy()) as dyn Nm)
+    var xs: List[dyn Nm] = []
+    put(mut xs, o)
+    put(mut xs, x)
+    let mv = (mut x: dyn Nm, own v: dyn Nm) => x = v
+    mv(mut xs[0], P("m") as dyn Nm)
+    print([y.nm() for y in xs], k.v.nm())
+    app()
+fn app():
+    var a = App.new()
+    let s = "x".repeat(3)
+    a.on(own () => s.copy())
+    a.on(() => "plain".copy())
+    a.keep(P("p"))
+    a.reg(() => "r".copy())
+    outer(() => "o".copy(), mut a.all[1])
+    print(a.first().nm(), [x.nm() for x in a.all])

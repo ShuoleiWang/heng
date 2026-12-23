@@ -1,0 +1,13 @@
+# 不需要 main：文件里的语句从上到下执行。
+# 运行：heng run examples/zh-CN/01_hello.heng
+
+let name = "世界"
+print(f"你好，{name}！")
+
+let primes = [n for n in 2..50 if (2..n).iter().all(d => n % d != 0)]
+print("50 以内的素数：", primes)
+print(f"共 {primes.len()} 个，平均 {primes.iter().sum() / primes.len():.2}")
+
+let ages = {"小明": 12, "小红": 11, "小刚": 13}
+for who, age in ages:
+    print(f"{who:<4}|{"*" * age}")

@@ -1,0 +1,55 @@
+fn make_adder(n: int) -> fn(int) -> int: own x => x + n
+fn compose[A, B, C](own f: fn(own A) -> B, own g: fn(own B) -> C) -> fn(own A) -> C: own x => g(f(x))
+fn apply(f: fn(int) -> int, x: int) -> int: f(x)
+
+struct Noisy:
+    name: str
+impl Drop for Noisy:
+    fn drop(mut self): print("drop", self.name)
+
+fn counter() -> fn() -> str:
+    let n = Noisy("captured")
+    own () => n.name + "!"
+
+trait Shape:
+    fn area(self) -> float
+    fn into_name(own self) -> str: "shape"
+struct Sq:
+    side: float
+    tag: Noisy
+impl Shape for Sq:
+    fn area(self) -> float: self.side * self.side
+    fn into_name(own self) -> str: self.tag.name.copy()
+struct Dot
+impl Shape for Dot:
+    fn area(self) -> float: 0.0
+
+const TABLE: List[int] = [1, 2, 3].iter().map(x => x * 10).collect()
+const GREETING: str = "hi " + "there"
+
+fn main():
+    let add3 = make_adder(3)
+    print(add3(4), apply(add3, 10), apply(x => x * x, 9))
+    let h = compose(own x => x + 1, own x => f"<{x}>")
+    print(h(41))
+    if true:
+        let c = counter()
+        print(c(), c())
+        print("end of scope")
+    let shapes: List[dyn Shape] = [Sq(2.0, Noisy("sq")) as dyn Shape, Dot() as dyn Shape]
+    var total = 0.0
+    for s in shapes: total += s.area()
+    print(total)
+    for s in own shapes: print(s.into_name())
+    print(TABLE, TABLE.len(), GREETING)
+    let fs: List[fn(int) -> int] = [x => x + 1, x => x * 2, own x => x - TABLE[0]]
+    print([f(5) for f in fs])
+    # 返回类型写出来：可以用 `?` 和 `raise`，也可以返回借用
+    let parse = (s: str) -> int! => Ok(int.parse(s)? + 1)
+    let half = (n: int) -> float => float(n) / 2.0
+    let first = (xs: List[str]) -> ref str => xs[0]
+    let check = (n: int) -> int? =>
+        if n < 0: return None
+        Some(n)
+    let names = ["甲", "乙"]
+    print(parse("41"), parse("x").is_err(), half(3), first(names), check(1), check(-1))

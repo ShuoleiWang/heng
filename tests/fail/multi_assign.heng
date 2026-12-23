@@ -1,0 +1,13 @@
+fn pair(n: int) -> (int, str): (n, "x")
+fn main():
+    var (a, b) = (1, "")
+    let c = 3
+    (a, b, a) = pair(3)  # error: E0312
+    (a, b) = 5  # error: E0312
+    (b, a) = pair(3)  # error: E0308
+    (a, c) = (3, 4)  # error: E0310
+    (c, b) = pair(1)  # error: E0310
+    (a, zz) = pair(1)  # error: E0230
+    p, q = pair(1)  # error: E0230
+    (a, b) = (1, "a", 3)  # error: E0312
+    print(a, b, zz, p, q)

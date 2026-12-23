@@ -1,0 +1,7 @@
+fn main():
+    var xs = [1.5, 2.5]
+    var names = ["a", "b"]
+    let first = names[0]
+    names.push("c")  # error: E0402
+    print(first, xs)
+    xs.push(3.0)

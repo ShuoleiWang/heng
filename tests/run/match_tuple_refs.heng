@@ -1,0 +1,58 @@
+# `match (ref a, ref b)`：元组里的借用；以及闭包参数自动拆开元组
+struct R:
+    a: str
+    b: str
+    n: int
+fn f(r: R) -> int:
+    match (ref r.a, ref r.b):
+        case ("x", "y"): 1
+        case ("x", _): 2
+        case _: 3
+fn g(r: R) -> int:
+    match (ref r.a, r.n):
+        case ("x", 1): 1
+        case ("x", _): 2
+        case _: 3
+fn h(r: R) -> int:
+    let t = (ref r.a, ref r.n)
+    match t:
+        case ("x", 1): 1
+        case (s, n): s.len() + n
+fn k(r: R) -> int:
+    match ref r.a:
+        case "x": 1
+        case s: s.len()
+print(f(R("x", "y", 1)), f(R("x", "z", 1)), f(R("q", "z", 1)))
+print(g(R("x", "y", 1)), g(R("x", "z", 2)), g(R("q", "z", 1)))
+print(h(R("x", "y", 1)), h(R("x", "z", 2)), h(R("qqq", "z", 1)))
+print(k(R("x", "y", 1)), k(R("xxx", "z", 2)))
+struct P:
+    x: int
+    name: str?
+fn bump(mut a: P, mut b: List[int]):
+    match (mut a.x, mut b[0], ref a.name):
+        case (1, _, _): pass
+        case (x, y, Some(s)):
+            x += s.len()
+            y += 1
+        case (x, 0, None): x = 100
+        case _: pass
+var p = P(5, Some("abc"))
+var l = [7]
+bump(mut p, mut l)
+print(p, l)
+var q = P(5, None)
+var l0 = [0]
+bump(mut q, mut l0)
+print(q, l0)
+let m = {"a": 1, "b": 2}
+print(m.iter().map((k, v) => f"{k}={v}").collect())
+let xs = [(1, "x"), (2, "y")]
+print(xs.iter().filter((n, _) => n > 1).map((n, s) => s * n).collect())
+print(xs.iter().enumerate().map((i, (n, s)) => f"{i}{n}{s}").collect())
+print(xs.iter().zip(xs.iter()).map((a, b) => a.0 * b.0).sum())
+var ys = [(1, 2), (3, 4)]
+ys.iter_mut().each((a, b) => a += b)
+print(ys)
+print(ys.into_iter().map((a, b) => a - b).collect())
+print([3, 4].iter().fold(0, (a, b) => a + b))

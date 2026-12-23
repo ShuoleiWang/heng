@@ -1,0 +1,34 @@
+# 谱范数：嵌套循环、整数除法与浮点累加
+import std.os
+
+fn a(i: int, j: int) -> float: 1.0 / float((i + j) * (i + j + 1) // 2 + i + 1)
+
+fn mul_av(v: List[float], mut out: List[float]):
+    for i in 0..v.len():
+        var s = 0.0
+        for j, x in v.enumerate(): s += a(i, j) * x
+        out[i] = s
+
+fn mul_atv(v: List[float], mut out: List[float]):
+    for i in 0..v.len():
+        var s = 0.0
+        for j, x in v.enumerate(): s += a(j, i) * x
+        out[i] = s
+
+fn mul_at_av(v: List[float], mut out: List[float], mut tmp: List[float]):
+    mul_av(v, mut tmp)
+    mul_atv(tmp, mut out)
+
+fn main() -> ()!:
+    let n = int.parse(os.args()[0])?
+    var u = List.filled(n, 1.0)
+    var v = List.filled(n, 0.0)
+    var tmp = List.filled(n, 0.0)
+    for _ in 0..10:
+        mul_at_av(u, mut v, mut tmp)
+        mul_at_av(v, mut u, mut tmp)
+    var (uv, vv) = (0.0, 0.0)
+    for x, y in u.zip(v):
+        uv += x * y
+        vv += y * y
+    print(f"{(uv / vv).sqrt():.9f}")

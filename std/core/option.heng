@@ -1,0 +1,190 @@
+## Values that may be missing and results that may fail.
+## zh: 可能缺失的值与可能失败的结果。
+
+## A value that may be missing, written `T?`.
+## zh: 可能没有的值，写作 `T?`。
+enum Option[T]:
+    None
+    Some(value: T)
+
+    fn is_some(self) -> bool:
+        match self:
+            case Some(_): true
+            case None: false
+    fn is_none(self) -> bool: not self.is_some()
+    ## Takes the value; panics when there is none. Prefer `expect` when you can say why there must be one.
+    ## zh: 取出值；没有值时 panic。能说清理由时请用 `expect`。
+    @track_caller
+    fn unwrap(own self) -> T:
+        match own self:
+            case Some(v): v
+            case None: panic(tr("called `unwrap` on `None`", "对 `None` 调用了 `unwrap`"))
+    ## Takes the value; panics with a message when there is none.
+    ## zh: 取出值；没有值时带着说明 panic。
+    @track_caller
+    fn expect(own self, why: str) -> T:
+        match own self:
+            case Some(v): v
+            case None: panic(why)
+    ## Transforms the value inside
+    ## zh: 变换里面的值
+    @once
+    fn map[U](own self, f: fn(own T) -> U) -> U?:
+        match own self:
+            case Some(v): Some(f(v))
+            case None: None
+    ## Continues with a step that may come up empty
+    ## zh: 用一个可能失败的步骤继续
+    @once
+    fn and_then[U](own self, f: fn(own T) -> U?) -> U?:
+        match own self:
+            case Some(v): f(v)
+            case None: None
+    @once
+    fn or_else(own self, f: fn() -> T?) -> T?:
+        match own self:
+            case Some(v): Some(v)
+            case None: f()
+    @once
+    fn filter(own self, f: fn(T) -> bool) -> T?:
+        if let Some(v) = self:
+            if not f(v): return None
+        self
+    ## Turns a missing value into an error
+    ## zh: 没有值时变成错误
+    fn ok_or(own self, own why: str) -> T!:
+        match own self:
+            case Some(v): Ok(v)
+            case None: Err(Error(why))
+    ## Takes the value and leaves None behind
+    ## zh: 取走值，原处留下 None
+    fn take(mut self) -> T?:
+        unsafe:
+            let p = addr_of(mut self)
+            let v = p.read()
+            p.write(None)
+            v
+    ## Puts in a new value and returns the old one
+    ## zh: 放入新值，返回旧值
+    fn replace(mut self, own v: T) -> T?:
+        let old = self.take()
+        unsafe: addr_of(mut self).write(Some(v))
+        old
+    ## Borrows the value inside
+    ## zh: 借用里面的值
+    fn as_ref(self) -> ref T?:
+        match self:
+            case Some(v): Some(ref v)
+            case None: None
+    fn as_mut(mut self) -> mut T?:
+        match mut self:
+            case Some(v): Some(mut v)
+            case None: None
+
+impl[T: Copy] Option[ref T]:
+    ## Turns a borrow into a value of your own: the type of `xs.first().copy()` is `T?`
+    ## zh: 借用变成自己的一份：`xs.first().copy()` 的类型是 `T?`
+    fn copy(own self) -> T?: if let Some(v) = self: Some(v.copy()) else: None
+
+## Inserted by the compiler where a `ref T?` is used as a `T?` (when T is plain)
+## zh: `ref T?` 用在需要 `T?` 的地方（T 是朴素类型）时由编译器插入
+fn option_plain[T: Plain](own o: ref T?) -> T?: if let Some(v) = o: Some(v) else: None
+## The same for `ref T!E`
+## zh: 同上，用于 `ref T!E`
+fn result_plain[T: Plain, E](own r: ref T!E) -> T!E:
+    match own r:
+        case Ok(v): Ok(v)
+        case Err(e): Err(e)
+
+## A result that may be a failure, written `T!` (the error type is `Error` by default) or `T!E`.
+## zh: 可能失败的结果，写作 `T!`（错误类型默认为 `Error`）或 `T!E`。
+enum Result[T, E]:
+    Ok(value: T)
+    Err(error: E)
+
+    fn is_ok(self) -> bool:
+        match self:
+            case Ok(_): true
+            case Err(_): false
+    fn is_err(self) -> bool: not self.is_ok()
+    fn ok(own self) -> T?:
+        match own self:
+            case Ok(v): Some(v)
+            case Err(_): None
+    fn err(own self) -> E?:
+        match own self:
+            case Ok(_): None
+            case Err(e): Some(e)
+    @once
+    fn map[U](own self, f: fn(own T) -> U) -> Result[U, E]:
+        match own self:
+            case Ok(v): Ok(f(v))
+            case Err(e): Err(e)
+    ## Takes the error; panics on success. Mostly for tests.
+    ## zh: 取出错误；成功时 panic。多用在测试里。
+    @track_caller
+    fn unwrap_err(own self) -> E:
+        match own self:
+            case Ok(_): panic(tr("called `unwrap_err` on `Ok`", "对 `Ok` 调用了 `unwrap_err`"))
+            case Err(e): e
+    @once
+    fn map_err[F](own self, f: fn(own E) -> F) -> Result[T, F]:
+        match own self:
+            case Ok(v): Ok(v)
+            case Err(e): Err(f(e))
+
+impl[T, E: Show] Result[T, E]:
+    ## Takes the value; panics with the error message on failure.
+    ## zh: 取出值；失败时带着错误信息 panic。
+    @track_caller
+    fn unwrap(own self) -> T:
+        match own self:
+            case Ok(v): v
+            case Err(e): panic(str(e))
+    @track_caller
+    fn expect(own self, why: str) -> T:
+        match own self:
+            case Ok(v): v
+            case Err(e): panic(f"{why}{tr(": ", "：")}{e}")
+    ## Adds a line of context to a failure: `read(path).context("loading config")?`
+    ## zh: 失败时补充一句上下文：`read(path).context("loading config")?`
+    fn context(own self, what: str) -> T!:
+        match own self:
+            case Ok(v): Ok(v)
+            case Err(e): Err(Error(f"{what}{tr(": ", "：")}{e}"))
+
+impl[T: Show] Show for Option[T]:
+    fn show(self, mut f: Formatter):
+        match self:
+            case Some(v):
+                f.write("Some(")
+                f.nested(v)
+                f.write(")")
+            case None: f.write("None")
+
+impl[T: Show, E: Show] Show for Result[T, E]:
+    fn show(self, mut f: Formatter):
+        match self:
+            case Ok(v):
+                f.write("Ok(")
+                f.nested(v)
+                f.write(")")
+            case Err(e):
+                f.write("Err(")
+                f.nested(e)
+                f.write(")")
+
+## A general-purpose error. `raise "message"` creates one.
+## zh: 通用错误。`raise "说明"` 会自动创建它。
+struct Error:
+    _message: str
+
+    fn new(own message: str) -> Self: Self(message)
+    fn message(self) -> ref str: self._message
+
+impl Show for Error:
+    fn show(self, mut f: Formatter): f.write(self._message)
+
+## `?` and `raise` turn any error that can be shown into an `Error`
+## zh: `?` 和 `raise` 把任何能显示的错误转换成 `Error`
+fn error_from[E: Show](own e: E) -> Error: Error(str(e))

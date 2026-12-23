@@ -1,0 +1,617 @@
+## A dynamic array. The slice `xs[a..b]` is a read-only view without a copy, and its type is `List[T]` too.
+## zh: 动态数组。切片 `xs[a..b]` 是零拷贝的只读视图，类型同样是 `List[T]`。
+@nonnull
+struct List[T]:
+    _ptr: ptr[T]
+    _len: int
+    _cap: int
+
+    fn new() -> Self: Self(ptr[T].dangling(), 0, 0)
+    ## Reserves space for n elements
+    ## zh: 预留 n 个元素的空间
+    fn with_capacity(n: int) -> Self:
+        if n <= 0: return Self(ptr[T].dangling(), 0, 0)
+        Self(alloc[T](n), 0, n)
+    fn len(self) -> int: self._len
+    fn is_empty(self) -> bool: self._len == 0
+    ## The address of the first element, for a C function to read. Invalid once the list grows or shrinks
+    ## zh: 第一个元素的地址，交给 C 函数读取。列表增减之后，这个地址就不能再用
+    fn ptr(self) -> ptr[T]: self._ptr
+    ## The same, but the C function may write to the elements (not beyond `len()`)
+    ## zh: 同上，C 函数可以改写里面的元素（不能超出 `len()`）
+    fn ptr_mut(mut self) -> ptr[T]: self._ptr
+
+    ## Makes sure n more elements fit without another allocation
+    ## zh: 保证还能放下 n 个元素而不再分配
+    fn reserve(mut self, n: int):
+        if self._len + n > self._cap: self._grow(self._len + n)
+    # 列表推导在开始循环之前调用。设上限是因为 `[f(x)? for x in 0..1 << 60]` 可能第一次就结束
+    fn _expect(mut self, n: int): if n > 0: self.reserve(if n < 1048576: n else: 1048576)
+    fn _grow(mut self, need: int):
+        var cap = if self._cap * 2 > need: self._cap * 2 else: need
+        if cap < 4: cap = 4
+        if self._cap > 0: self._ptr = unsafe: resize_mem(self._ptr, cap)
+        else:
+            let p = alloc[T](cap)
+            unsafe: copy_mem(p, self._ptr, self._len)
+            self._ptr = p
+        self._cap = cap
+
+    ## Appends an element
+    ## zh: 在末尾加入一个元素
+    fn push(mut self, own v: T):
+        if self._len >= self._cap: self._grow(self._len + 1)
+        unsafe: (self._ptr + self._len).write(v)
+        self._len +%= 1
+    ## For when there is known to be room (list literals)
+    ## zh: 已知还有空位时使用（列表字面量）
+    fn _push_within(mut self, own v: T):
+        unsafe: (self._ptr + self._len).write(v)
+        self._len +%= 1
+    ## Takes the last element
+    ## zh: 取走最后一个元素
+    fn pop(mut self) -> T?:
+        if self._len == 0: return None
+        self._len -%= 1
+        Some(unsafe: (self._ptr + self._len).read())
+    ## Inserts at position i and moves the later elements back
+    ## zh: 在位置 i 插入，后面的元素后移
+    @track_caller
+    fn insert(mut self, i: int, own v: T):
+        if i < 0 or i > self._len: index_panic(i, self._len)
+        if self._len >= self._cap: self._grow(self._len + 1)
+        unsafe:
+            let p = self._ptr + i
+            move_mem(p + 1, p, self._len - i)
+            p.write(v)
+        self._len +%= 1
+    ## Takes the element at position i and moves the later elements forward
+    ## zh: 取走位置 i 的元素，后面的元素前移
+    @track_caller
+    fn remove(mut self, i: int) -> T:
+        if i as u64 >= self._len as u64: index_panic(i, self._len)
+        unsafe:
+            let p = self._ptr + i
+            let v = p.read()
+            self._len -%= 1
+            move_mem(p, p + 1, self._len - i)
+            v
+    ## Takes the element at position i and fills the gap with the last one (fast, but does not keep the order)
+    ## zh: 取走位置 i 的元素，用最后一个元素填补（不保持顺序，但很快）
+    @track_caller
+    fn swap_remove(mut self, i: int) -> T:
+        if i as u64 >= self._len as u64: index_panic(i, self._len)
+        unsafe:
+            let p = self._ptr + i
+            let v = p.read()
+            self._len -%= 1
+            if i != self._len: move_mem(p, self._ptr + self._len, 1)
+            v
+    fn clear(mut self): self.truncate(0)
+    ## Keeps only the first n elements
+    ## zh: 只保留前 n 个元素
+    fn truncate(mut self, n: int):
+        while self._len > n and self._len > 0:
+            self._len -%= 1
+            unsafe: drop_at(self._ptr + self._len)
+    ## Keeps only the elements that satisfy a condition
+    ## zh: 只保留满足条件的元素
+    fn retain(mut self, keep: fn(T) -> bool):
+        var w = 0
+        let n = self._len
+        self._len = 0
+        for i in 0..n:
+            unsafe:
+                let p = self._ptr + i
+                if keep(p.get()):
+                    if w != i: move_mem(self._ptr + w, p, 1)
+                    w += 1
+                else: drop_at(p)
+        self._len = w
+    ## Moves all elements of another list to the end
+    ## zh: 把另一个列表的元素全部搬到末尾
+    fn append(mut self, own other: List[T]):
+        self.reserve(other._len)
+        var o = other
+        unsafe: copy_mem(self._ptr + self._len, o._ptr, o._len)
+        self._len += o._len
+        o._len = 0
+    ## Appends the elements of an iterator
+    ## zh: 依次加入迭代器产生的元素
+    fn extend[I: Iterator[T]](mut self, own it: I):
+        var it = it
+        while let Some(v) = it.next(): self.push(v)
+    @track_caller
+    fn swap(mut self, i: int, j: int):
+        if i as u64 >= self._len as u64: index_panic(i, self._len)
+        if j as u64 >= self._len as u64: index_panic(j, self._len)
+        unsafe:
+            let (a, b) = (self._ptr + i, self._ptr + j)
+            let t = a.read()
+            move_mem(a, b, 1)
+            b.write(t)
+    fn reverse(mut self):
+        var (i, j) = (0, self._len - 1)
+        while i < j:
+            self.swap(i, j)
+            i += 1
+            j -= 1
+
+    ## The first element
+    ## zh: 第一个元素
+    fn first(self) -> ref T?: self.get(0)
+    fn last(self) -> ref T?: self.get(self._len - 1)
+    ## Returns None instead of panicking when the index is out of bounds
+    ## zh: 越界时返回 None 而不是 panic
+    fn get(self, i: int) -> ref T?:
+        if i as u64 >= self._len as u64: return None
+        Some(unsafe: (self._ptr + i).get())
+    fn get_mut(mut self, i: int) -> mut T?:
+        if i as u64 >= self._len as u64: return None
+        Some(unsafe: (self._ptr + i).get_mut())
+    ## Does not check the bounds. The caller must guarantee 0 <= i < len.
+    ## zh: 不检查边界。调用者必须保证 0 <= i < len。
+    unsafe fn get_unchecked(self, i: int) -> ref T: (self._ptr + i).get()
+    unsafe fn get_unchecked_mut(mut self, i: int) -> mut T: (self._ptr + i).get_mut()
+
+    @track_caller
+    fn at(self, i: int) -> ref T:
+        if i as u64 >= self._len as u64: index_panic(i, self._len)
+        unsafe: (self._ptr + i).get()
+    @track_caller
+    fn at_mut(mut self, i: int) -> mut T:
+        if i as u64 >= self._len as u64: index_panic(i, self._len)
+        unsafe: (self._ptr + i).get_mut()
+    @track_caller
+    fn at_end(self, k: int) -> ref T:
+        if (k -% 1) as u64 >= self._len as u64: index_panic(-k, self._len)
+        unsafe: (self._ptr + (self._len -% k)).get()
+    @track_caller
+    fn at_end_mut(mut self, k: int) -> mut T:
+        if (k -% 1) as u64 >= self._len as u64: index_panic(-k, self._len)
+        unsafe: (self._ptr + (self._len -% k)).get_mut()
+    ## `xs[lo..hi]`: a slice without a copy
+    ## zh: `xs[lo..hi]`：零拷贝切片
+    @track_caller
+    fn slice(self, lo: int, hi: int) -> ref Self:
+        let hi = if hi == 9223372036854775807: self._len else: hi
+        if lo < 0 or hi > self._len or lo > hi: slice_panic(lo, hi, self._len)
+        unsafe: list_view(self._ptr + lo, hi - lo)
+    ## `xs[-2..]` and `xs[..-1]`: `back` says which end counts from the back, 1 for the left and 2 for the right
+    ## zh: `xs[-2..]`、`xs[..-1]`：`back` 说明哪一头从末尾数起，1 是左边，2 是右边
+    @track_caller
+    fn slice_end(self, lo: int, hi: int, back: int) -> ref Self: self.slice(from_end(lo, back & 1, self._len), from_end(hi, back & 2, self._len))
+
+    fn iter(self) -> ListIter[T]: ListIter[T]._new(self._ptr, self._len)
+    fn iter_mut(mut self) -> ListIterMut[T]: ListIterMut[T]._new(self._ptr, self._len)
+    fn into_iter(own self) -> ListIntoIter[T]:
+        let it = ListIntoIter[T]._new(self._ptr, self._len, self._cap)
+        forget(self)
+        it
+    ## Slices of n elements at a time; the last one may be shorter
+    ## zh: 每次给出 n 个元素的切片，最后一块可能更短
+    @track_caller
+    fn chunks(self, n: int) -> Chunks[T]:
+        if n <= 0: panic(tr("chunk size must be positive", "块大小必须是正数"))
+        Chunks[T]._new(self, n)
+    ## All runs of n consecutive elements
+    ## zh: 所有长度为 n 的连续切片
+    @track_caller
+    fn windows(self, n: int) -> Windows[T]:
+        if n <= 0: panic(tr("window size must be positive", "窗口大小必须是正数"))
+        Windows[T]._new(self, n)
+
+impl[T] Drop for List[T]:
+    fn drop(mut self):
+        if self._cap > 0:
+            if needs_drop[T]():
+                for i in 0..self._len: unsafe: drop_at(self._ptr + i)
+            unsafe: dealloc(self._ptr)
+
+@track_caller
+fn index_panic(i: int, len: int) -> never: panic(tr(f"index {i} is out of range for length {len}", f"下标 {i} 越界，长度是 {len}"))
+@track_caller
+fn from_end(i: int, back: int, len: int) -> int:
+    if back == 0: return i
+    if i > len: index_panic(-i, len)
+    len - i
+@track_caller
+fn slice_panic(lo: int, hi: int, len: int) -> never: panic(tr(f"slice {lo}..{hi} is out of range for length {len}", f"切片 {lo}..{hi} 越界，长度是 {len}"))
+
+impl[T: Copy] List[T]:
+    ## n equal elements. `[x] * n` does the same.
+    ## zh: n 个相同的元素。也可以写 `[x] * n`。
+    fn filled(n: int, x: T) -> Self:
+        var r = List[T].with_capacity(n)
+        for _ in 0..n: r.push(x.copy())
+        r
+    ## Changes the length, filling new positions with x
+    ## zh: 改变长度，用 x 填充新增的位置
+    fn resize(mut self, n: int, x: T):
+        self.truncate(n)
+        self.reserve(n - self._len)
+        while self._len < n: self.push(x.copy())
+    ## Appends copies of the elements of another list
+    ## zh: 加入另一个列表各元素的拷贝
+    fn extend_from(mut self, other: List[T]):
+        self.reserve(other._len)
+        for x in other: self.push(x.copy())
+    ## A sorted copy
+    ## zh: 排好序的新列表
+    fn sorted(self) -> List[T] where T: Ord:
+        var r = self.copy()
+        r.sort()
+        r
+    ## A reversed copy
+    ## zh: 倒序的新列表
+    fn reversed(self) -> List[T]:
+        var r = self.copy()
+        r.reverse()
+        r
+
+impl[T: Eq] List[T]:
+    fn contains(self, x: T) -> bool:
+        for y in self: if x == y: return true
+        false
+    ## The position of the first element equal to x
+    ## zh: 第一个等于 x 的元素的位置
+    fn index_of(self, x: T) -> int?:
+        for i in 0..self._len: if self[i] == x: return i
+        None
+    ## Removes adjacent duplicates (`sort` first to remove all duplicates)
+    ## zh: 去掉相邻的重复元素（先 `sort` 就能去掉全部重复）
+    fn dedup(mut self):
+        if self._len < 2: return
+        var w = 1
+        for i in 1..self._len:
+            unsafe:
+                let p = self._ptr + i
+                if (self._ptr + (w - 1)).get() == p.get(): drop_at(p)
+                else:
+                    if w != i: move_mem(self._ptr + w, p, 1)
+                    w += 1
+        self._len = w
+    fn starts_with(self, other: List[T]) -> bool: self._len >= other._len and self[..other._len] == other
+
+impl[T: Show] List[T]:
+    ## Joins the elements into text: `["a", "b"].join(", ")`
+    ## zh: 用分隔符连接成字符串：`["a", "b"].join(", ")`
+    fn join(self, sep: str) -> str:
+        var f = Formatter()
+        for i in 0..self._len:
+            if i > 0: f.write(sep)
+            self[i].show(mut f)
+        f.finish()
+
+impl[T: Copy] Copy for List[T]:
+    fn copy(self) -> Self:
+        var r = List[T].with_capacity(self._len)
+        if is_plain[T]():
+            unsafe: copy_mem(r._ptr, self._ptr, self._len)
+            r._len = self._len
+        else:
+            for i in 0..self._len: r.push((unsafe: (self._ptr + i).get()).copy())
+        r
+impl[T: Show] Show for List[T]:
+    fn show(self, mut f: Formatter):
+        f.write("[")
+        for i in 0..self._len:
+            if i > 0: f.write(", ")
+            f.nested(self[i])
+        f.write("]")
+impl[T: Eq] Eq for List[T]:
+    fn eq(self, other: Self) -> bool:
+        if self._len != other._len: return false
+        for i in 0..self._len:
+            unsafe: if (self._ptr + i).get() != (other._ptr + i).get(): return false
+        true
+impl[T: Ord] Ord for List[T]:
+    fn cmp(self, other: Self) -> int:
+        let n = if self._len < other._len: self._len else: other._len
+        for i in 0..n:
+            let c = self[i].cmp(other[i])
+            if c != 0: return c
+        self._len.cmp(other._len)
+impl[T: Hash] Hash for List[T]:
+    fn hash(self, mut h: Hasher):
+        h.int(self._len as u64)
+        for x in self: x.hash(mut h)
+impl[T: Copy] Add for List[T]:
+    fn add(self, other: Self) -> Self:
+        var r = List[T].with_capacity(self._len + other._len)
+        r.extend_from(self)
+        r.extend_from(other)
+        r
+impl[T: Copy] AddAssign for List[T]:
+    fn add_assign(mut self, other: Self): self.extend_from(other)
+impl[T: Copy] Mul[int, List[T]] for List[T]:
+    ## `[0] * n`
+    ## zh: `[0] * n`
+    fn mul(self, n: int) -> List[T]:
+        var r = List[T].with_capacity(self._len * n)
+        for _ in 0..n: r.extend_from(self)
+        r
+
+# ---------------------------------------------------------------- 迭代器
+
+@view
+@unique
+struct ListIter[T]:
+    _p: ptr[T]
+    _n: int
+    fn _new(p: ptr[T], n: int) -> Self: Self(p, n)
+    fn len(self) -> int: self._n
+    ## From back to front
+    ## zh: 从后往前
+    fn rev(own self) -> ListRev[T]: ListRev[T]._new(self._p, self._n)
+# 朴素的元素直接给出值，其他元素给出借用。两个实现都适用时，编译器取前一个
+impl[T: Plain] Iterator[T] for ListIter[T]:
+    fn next(mut self) -> T?:
+        if self._n == 0: return None
+        let p = self._p
+        self._p = p + 1
+        self._n -%= 1
+        Some(unsafe: p.read())
+    fn size_hint(self) -> int: self._n
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> T:
+        let p = self._p
+        self._p = p + 1
+        self._n -%= 1
+        p.read()
+impl[T] Iterator[ref T] for ListIter[T]:
+    fn next(mut self) -> ref T?:
+        if self._n == 0: return None
+        let p = self._p
+        self._p = p + 1
+        self._n -%= 1
+        Some(unsafe: p.get())
+    fn size_hint(self) -> int: self._n
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> ref T:
+        let p = self._p
+        self._p = p + 1
+        self._n -%= 1
+        p.get()
+
+@view
+@unique
+struct ListRev[T]:
+    _p: ptr[T]
+    _n: int
+    fn _new(p: ptr[T], n: int) -> Self: Self(p, n)
+impl[T: Plain] Iterator[T] for ListRev[T]:
+    fn next(mut self) -> T?:
+        if self._n == 0: return None
+        self._n -%= 1
+        Some(unsafe: (self._p + self._n).read())
+    fn size_hint(self) -> int: self._n
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> T:
+        self._n -%= 1
+        (self._p + self._n).read()
+impl[T] Iterator[ref T] for ListRev[T]:
+    fn next(mut self) -> ref T?:
+        if self._n == 0: return None
+        self._n -%= 1
+        Some(unsafe: (self._p + self._n).get())
+    fn size_hint(self) -> int: self._n
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> ref T:
+        self._n -%= 1
+        (self._p + self._n).get()
+
+@view
+@unique
+struct ListIterMut[T]:
+    _p: ptr[T]
+    _n: int
+    fn _new(p: ptr[T], n: int) -> Self: Self(p, n)
+impl[T] Iterator[mut T] for ListIterMut[T]:
+    fn next(mut self) -> mut T?:
+        if self._n == 0: return None
+        let p = self._p
+        self._p = p + 1
+        self._n -%= 1
+        Some(unsafe: p.get_mut())
+    fn size_hint(self) -> int: self._n
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> mut T:
+        let p = self._p
+        self._p = p + 1
+        self._n -%= 1
+        p.get_mut()
+
+struct ListIntoIter[T]:
+    _buf: ptr[T]
+    _i: int
+    _n: int
+    _cap: int
+    fn _new(p: ptr[T], n: int, cap: int) -> Self: Self(p, 0, n, cap)
+impl[T] Iterator[T] for ListIntoIter[T]:
+    fn next(mut self) -> T?:
+        if self._i == self._n: return None
+        let i = self._i
+        self._i = i +% 1
+        Some(unsafe: (self._buf + i).read())
+    fn size_hint(self) -> int: self._n - self._i
+    fn _exact() -> bool: true
+    unsafe fn _next_in(mut self) -> T:
+        let i = self._i
+        self._i = i +% 1
+        (self._buf + i).read()
+impl[T] Drop for ListIntoIter[T]:
+    fn drop(mut self):
+        if self._cap > 0:
+            if needs_drop[T]():
+                for i in self._i..self._n: unsafe: drop_at(self._buf + i)
+            unsafe: dealloc(self._buf)
+
+@unique
+struct Chunks[T]:
+    _xs: ref List[T]
+    _n: int
+    fn _new(xs: List[T], n: int) -> Self: Self(xs, n)
+impl[T] Iterator[ref List[T]] for Chunks[T]:
+    fn next(mut self) -> ref List[T]?:
+        let xs = self._xs
+        let len = xs.len()
+        if len == 0: return None
+        let k = if self._n < len: self._n else: len
+        unsafe:
+            self._xs = list_view(xs._ptr + k, len - k)
+            Some(list_view(xs._ptr, k))
+
+@unique
+struct Windows[T]:
+    _xs: ref List[T]
+    _n: int
+    fn _new(xs: List[T], n: int) -> Self: Self(xs, n)
+impl[T] Iterator[ref List[T]] for Windows[T]:
+    fn next(mut self) -> ref List[T]?:
+        let xs = self._xs
+        let len = xs.len()
+        if len < self._n: return None
+        unsafe:
+            self._xs = list_view(xs._ptr + 1, len - 1)
+            Some(list_view(xs._ptr, self._n))
+
+# ---------------------------------------------------------------- 排序（稳定的归并排序）
+
+trait _Compare[T]:
+    fn compare(self, a: T, b: T) -> int
+struct _ByOrd
+impl[T: Ord] _Compare[T] for _ByOrd:
+    fn compare(self, a: T, b: T) -> int: a.cmp(b)
+struct _ByFn[T]:
+    f: fn(T, T) -> int
+impl[T] _Compare[T] for _ByFn[T]:
+    fn compare(self, a: T, b: T) -> int: (self.f)(a, b)
+struct _ByKey[T, K]:
+    f: fn(T) -> K
+impl[T, K: Ord] _Compare[T] for _ByKey[T, K]:
+    fn compare(self, a: T, b: T) -> int: (self.f)(a).cmp((self.f)(b))
+
+impl[T] List[T]:
+    ## Sorts in ascending order (stable)
+    ## zh: 从小到大排序（稳定）
+    fn sort(mut self) where T: Ord: unsafe: _merge_sort(self._ptr, self._len, _ByOrd())
+    ## Sorts by a key: `people.sort_by(p => p.age)`; use `p => -p.age` for descending order
+    ## zh: 按键排序：`people.sort_by(p => p.age)`；降序可以写 `p => -p.age`
+    @lending
+    fn sort_by[K: Ord](mut self, own key: fn(T) -> K): unsafe: _merge_sort(self._ptr, self._len, _ByKey(key))
+    ## Sorts with a comparison; a negative number means that a comes first
+    ## zh: 用比较函数排序，返回负数表示 a 在前
+    fn sort_with(mut self, own compare: fn(T, T) -> int): unsafe: _merge_sort(self._ptr, self._len, _ByFn(compare))
+    ## In a sorted list, the first position whose element is not less than x
+    ## zh: 在有序列表里找到第一个不小于 x 的位置
+    fn lower_bound(self, x: T) -> int where T: Ord:
+        var (lo, hi) = (0, self._len)
+        while lo < hi:
+            let m = lo + (hi - lo) // 2
+            if self[m] < x: lo = m + 1
+            else: hi = m
+        lo
+    ## Binary search in a sorted list
+    ## zh: 在有序列表里二分查找
+    fn binary_search(self, x: T) -> int? where T: Ord:
+        let i = self.lower_bound(x)
+        if i < self._len and self[i].cmp(x) == 0: Some(i) else: None
+
+# p[..from] 已经有序，把 p[from..n] 逐个插进去
+unsafe fn _insertion_sort[T, C: _Compare[T]](p: ptr[T], from: int, n: int, c: C):
+    for i in from..n:
+        let x = (p + i).read()
+        var j = i
+        while j > 0 and c.compare(x, (p + (j -% 1)).get()) < 0:
+            copy_mem(p + j, p + (j -% 1), 1)
+            j -%= 1
+        (p + j).write(x)
+
+# 稳定的归并排序。递归二分，内存访问集中；归并时从两端同时进行，每一步都没有难以预测的分支。
+# 比较函数前后矛盾时结果的顺序没有意义，但元素一个不多、一个不少
+unsafe fn _merge_sort[T, C: _Compare[T]](p: ptr[T], n: int, own c: C):
+    if n < 2: return
+    # 整段已经有序，或者严格倒序
+    let down = c.compare((p + 1).get(), p.get()) < 0
+    var i = 2
+    while i < n and (c.compare((p + i).get(), (p + (i - 1)).get()) < 0) == down: i += 1
+    if i == n:
+        if down: _reverse(p, n)
+        return
+    if n < 8:
+        _insertion_sort(p, 1, n, c)
+        return
+    let buf = alloc[T](n)
+    _sort_into(p, buf, n, false, c)
+    dealloc(buf)
+
+unsafe fn _reverse[T](p: ptr[T], n: int):
+    var (i, j) = (0, n - 1)
+    while i < j:
+        let x = (p + i).read()
+        copy_mem(p + i, p + j, 1)
+        (p + j).write(x)
+        i += 1
+        j -= 1
+
+# 给 a[..n] 排序，结果放进 b（into）或留在 a；另一块是临时空间
+unsafe fn _sort_into[T, C: _Compare[T]](a: ptr[T], b: ptr[T], n: int, into: bool, c: C):
+    let h = n // 2
+    if n <= 20:
+        _sort4(a, b, c)
+        _sort4(a + h, b + h, c)
+        copy_mem(b + 4, a + 4, h - 4)
+        copy_mem(b + h + 4, a + h + 4, n - h - 4)
+        _insertion_sort(b, 4, h, c)
+        _insertion_sort(b + h, 4, n - h, c)
+        _merge(b, a, n, c)
+        if into: copy_mem(b, a, n)
+        return
+    _sort_into(a, b, h, not into, c)
+    _sort_into(a + h, b + h, n - h, not into, c)
+    if into: _merge(a, b, n, c)
+    else: _merge(b, a, n, c)
+
+# 四个元素：五次比较，没有分支
+unsafe fn _sort4[T, C: _Compare[T]](s: ptr[T], d: ptr[T], c: C):
+    let c1 = c.compare((s + 1).get(), s.get()) < 0
+    let c2 = c.compare((s + 3).get(), (s + 2).get()) < 0
+    let (a, b) = (s + (c1 as int), s + ((not c1) as int))
+    let (e, f) = (s + (2 + c2 as int), s + (2 + (not c2) as int))
+    let c3 = c.compare(e.get(), a.get()) < 0
+    let c4 = c.compare(f.get(), b.get()) < 0
+    let x = if c3: a elif c4: e else: b
+    let y = if c4: f elif c3: b else: e
+    let c5 = c.compare(y.get(), x.get()) < 0
+    copy_mem(d, if c3: e else: a, 1)
+    copy_mem(d + 1, if c5: y else: x, 1)
+    copy_mem(d + 2, if c5: x else: y, 1)
+    copy_mem(d + 3, if c4: b else: f, 1)
+
+# 归并 s[..n//2] 与 s[n//2..n]，写入 d
+unsafe fn _merge[T, C: _Compare[T]](s: ptr[T], d: ptr[T], n: int, c: C):
+    let h = n // 2
+    # 两段首尾相接已经有序：近乎有序的输入因此很快
+    if c.compare((s + h).get(), (s + (h - 1)).get()) >= 0:
+        copy_mem(d, s, n)
+        return
+    var (l, r) = (0, h)
+    var (l2, r2) = (h - 1, n - 1)
+    for k in 0..h:
+        # 前端取较小的，后端取较大的
+        let right = c.compare((s + r).get(), (s + l).get()) < 0
+        copy_mem(d + k, s + (if right: r else: l), 1)
+        r +%= right as int
+        l +%= (not right) as int
+        let left = c.compare((s + r2).get(), (s + l2).get()) < 0
+        copy_mem(d + (n - 1 -% k), s + (if left: l2 else: r2), 1)
+        l2 -%= left as int
+        r2 -%= (not left) as int
+    if n % 2 != 0:
+        let one = l <= l2
+        copy_mem(d + h, s + (if one: l else: r), 1)
+        l +%= one as int
+        r +%= (not one) as int
+    # 前后两路没有恰好碰头：比较函数自相矛盾。原样放回，不丢也不重复
+    if l != l2 +% 1 or r != r2 +% 1: copy_mem(d, s, n)

@@ -1,0 +1,231 @@
+# 借用存进别的变量之后，被借的东西先没了：直接存、经由函数、经由容器的方法
+from std.core.list import ListIterMut
+from std.thread import Mutex
+import std.collections
+
+fn main24():
+    let a = "a".repeat(30)
+    var x = [ref a]
+    if true:
+        let b = "b".repeat(30)
+        var y = [ref b]  # error: E0403
+        swap(mut x, mut y)
+    print(x)
+
+fn slot40(mut xs: List[List[ref str]]) -> mut List[ref str]: xs[0]
+fn fill40(mut xs: List[List[ref str]]):
+    let s = "x".repeat(30)
+    slot40(mut xs).push(ref s)  # error: E0403
+fn main40():
+    var xs: List[List[ref str]] = [[]]
+    fill40(mut xs)
+    print(xs)
+
+fn main41():
+    var xs: List[List[ref str]] = [[], []]
+    if true:
+        let s = "x".repeat(30)
+        for x in mut xs: x.push(ref s)  # error: E0403
+    print(xs)
+
+fn main42():
+    var o: List[ref str]? = Some([])
+    if true:
+        let s = "x".repeat(30)
+        if let Some(x) = mut o: x.push(ref s)  # error: E0403
+    print(o)
+
+fn put67(own xs: List[mut List[ref str]], own v: List[ref str]):
+    for x in own xs: x.append(v.copy())
+fn main67():
+    var ys: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        put67([mut ys], [ref s])  # error: E0403
+    print(ys)
+
+fn g77(own it: ListIterMut[List[ref str]]):
+    let s = "x".repeat(30)
+    for x in own it: x.push(ref s)  # error: E0403
+fn main77():
+    var xs: List[List[ref str]] = [[], []]
+    g77(xs.iter_mut())
+    print(xs)
+
+fn main78():
+    var r: ref str = "静态"
+    if true:
+        let s = "x".repeat(30)
+        var xs: List[ref str] = [ref s]  # error: E0403
+        r = xs.pop() ?? "无"
+    print(r)
+
+fn main79():
+    var r: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        var xs: List[ref str] = [ref s]  # error: E0403
+        r = replace(mut xs, [])
+    print(r)
+
+fn sw83[T](mut a: List[T], mut b: List[T]): swap(mut a, mut b)
+fn main83():
+    let a = "a".repeat(30)
+    var x = [ref a]
+    if true:
+        let b = "b".repeat(30)
+        var y = [ref b]  # error: E0403
+        sw83(mut x, mut y)
+    print(x)
+
+fn main84():
+    let a = "a".repeat(30)
+    var x = [ref a]
+    if true:
+        let b = "b".repeat(30)
+        let y = [ref b]  # error: E0403
+        x.extend(y.iter().map(s => s))
+    print(x)
+
+fn main22():
+    var r = ref "无"
+    if true:
+        let b = Shared(["甲".repeat(20)])
+        r = ref b[0]  # error: E0403
+    print(r)
+
+trait Mk23[T]:
+    fn mk(self) -> T
+struct V23:
+    r: ref str
+impl Mk23[List[ref str]] for V23:
+    fn mk(self) -> List[ref str]: [self.r]
+fn g23[M: Mk23[T], T](own m: M) -> T: m.mk()
+fn main23():
+    var r: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        r = g23(V23(ref s))  # error: E0403
+    print(r)
+
+fn main25():
+    var o: ref str? = None
+    if true:
+        let b = "b".repeat(30)
+        o.replace(ref b)  # error: E0403
+    print(o)
+
+fn main26():
+    var m: Map[ref str, int] = {}
+    if true:
+        let b = "b".repeat(30)
+        m.entry(ref b, 0) += 1  # error: E0403
+    print(m)
+
+struct Keep27:
+    xs: List[ref str]
+    fn sub(mut self) -> mut List[ref str]: self.xs
+fn main27():
+    var k = Keep27([])
+    if true:
+        let b = "b".repeat(30)
+        k.sub().push(ref b)  # error: E0403
+    print(k.xs)
+
+fn main28():
+    let m = Mutex(["x".repeat(30)])
+    var r = ref "无"
+    if true:
+        let g = m.lock()
+        r = ref g[0]  # error: E0403
+    *m.lock() = []
+    print(r)
+
+fn main29():
+    var d = collections.Deque[ref str]()
+    if true:
+        let b = "b".repeat(30)
+        d.push(ref b)  # error: E0403
+    print(d)
+
+struct W48:
+    r: ref str
+impl Drop for W48:
+    fn drop(mut self): print(self.r)
+fn main48():
+    var w = W48("无")
+    let s = "x".repeat(30)
+    w = W48(ref s)  # error: E0403
+
+struct W49:
+    r: ref str
+impl Drop for W49:
+    fn drop(mut self): print(self.r)
+struct Outer49:
+    w: Box[W49]?
+fn main49():
+    var o = Outer49(None)
+    let s = "x".repeat(30)
+    o.w = Some(Box(W49(ref s)))  # error: E0403
+
+fn main50():
+    var a: Shared[List[ref str]] = Shared([])
+    if true:
+        let s = "x".repeat(30)
+        a.get_mut().unwrap().push(ref s)  # error: E0403
+    print(a)
+
+fn main87():
+    var r: Shared[ref str]? = None
+    if true:
+        let s = "x".repeat(30)
+        let a = Shared(ref s)  # error: E0403
+        r = Some(a.copy())
+    print(r)
+
+struct H88[T]:
+    s: Shared[List[T]]
+    fn dup(self) -> Shared[List[T]]: self.s.copy()
+fn main88():
+    var r: Shared[List[ref str]]? = None
+    if true:
+        let s = "x".repeat(30)
+        let a = H88(Shared([ref s]))  # error: E0403
+        r = Some(a.dup())
+    print(r)
+
+struct C71:
+    items: List[ref str]
+    fn push(mut self, own xs: List[ref str]):
+        for x in own xs: self.items.push(x)
+fn main71():
+    var c = C71([])
+    if true:
+        let s = "x".repeat(30)
+        c.push([ref s])  # error: E0403
+    print(c.items)
+
+fn main():
+    main24()
+    main40()
+    main41()
+    main42()
+    main67()
+    main77()
+    main78()
+    main79()
+    main83()
+    main84()
+    main22()
+    main23()
+    main25()
+    main26()
+    main27()
+    main28()
+    main29()
+    main48()
+    main49()
+    main50()
+    main87()
+    main88()
+    main71()

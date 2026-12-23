@@ -1,0 +1,11 @@
+# 数值类型的极限：别的语言里的写法都说明该怎么写
+fn main():
+    let best = int.MAX  # error: E0327
+    let a = float("inf")  # error: E0340
+    let b = [float("-Infinity"), float("NaN")]  # error: E0340, E0340
+    let c = [float.inf, float.NEG_INFINITY]  # error: E0327, E0327
+    let d = i32.MAX  # error: E0327
+    let e = int.max - 5  # error: E0317
+    let f: int = int.max  # error: E0308
+    if 3 < int.min: print("x")  # error: E0345
+    print(best, a, b, c, d, e, f, int.maxx)  # error: E0327

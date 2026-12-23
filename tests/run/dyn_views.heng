@@ -1,0 +1,65 @@
+# 视图可以交给 `dyn` 的方法看，只是不能留在里面
+trait Log:
+    fn add(mut self, own line: str)
+    fn all(self) -> str
+struct Mem:
+    lines: List[str]
+impl Log for Mem:
+    fn add(mut self, own line: str): self.lines.push(line)
+    fn all(self) -> str: self.lines.join("|")
+struct Opts:
+    sep: ref str
+trait Shown:
+    fn show(self, own o: Opts) -> str
+impl Shown for Mem:
+    fn show(self, own o: Opts) -> str: self.lines.join(o.sep)
+
+struct Square:
+    w: int
+trait Shape:
+    fn area(self) -> int
+impl Shape for Square:
+    fn area(self) -> int: self.w * self.w
+
+## 要求 `Send` 之后，泛型的内容可以装进 `dyn` 再放回自己
+struct Queue[T]:
+    waiting: List[T]
+    done: List[dyn Shape]
+impl[T: Shape + Send] Queue[T]:
+    fn run(mut self): for x in own replace(mut self.waiting, []): self.done.push(x as dyn Shape)
+struct Moves[T]:
+    todo: List[dyn Shape]
+    done: List[dyn Shape]
+    names: List[T]
+impl[T: Show] Moves[T]:
+    ## 已经在 `dyn` 里的可以随意挪动
+    fn step(mut self) -> int:
+        if let Some(x) = own self.todo.pop(): self.done.push(x)
+        self.names.iter().map(x => str(x).len()).sum()
+
+fn main():
+    let words = ["a", "b"]
+    let l = words.iter().fold(Mem([]) as dyn Log, (own l, w) =>
+        var l = own l
+        l.add(w.copy())
+        l
+    )
+    print(l.all())
+    let d = Mem(["x", "y"]) as dyn Shown
+    let sep = "-".repeat(2)
+    print(d.show(Opts(ref sep)))
+
+    # 闭包只是看一看外面的变量，做出来的 `dyn` 不带借用
+    let sizes = [1, 2, 3].iter().map(x => x + 1).collect()
+    let shapes = (0..3).iter().map(i => Square(sizes[i]) as dyn Shape).collect()
+    print(shapes.iter().map(s => s.area()).collect())
+    let total = (0..3).iter().fold(Square(0) as dyn Shape, (own a, i) => Square(a.area() + sizes[i]) as dyn Shape)
+    print(total.area())
+    if let Some(s) = Some(1).map(i => Square(sizes[i]) as dyn Shape): print(s.area())
+
+    var q = Queue([Square(5)], [])
+    q.run()
+    print(q.done[0].area())
+    let text = "a bc".copy()
+    var m = Moves([Square(6) as dyn Shape], [], text.words().collect())
+    print(m.step(), m.done[0].area())

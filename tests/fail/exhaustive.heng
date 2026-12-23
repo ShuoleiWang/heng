@@ -1,0 +1,15 @@
+enum Color:
+    Red
+    Green
+    Custom(int, int)
+
+fn name(c: Color, n: int?) -> str:
+    let a = match c:  # error: E0303
+        case Red: "red"
+        case Custom(0, _): "zero"
+    let b = match n:  # error: E0303
+        case Some(x) if x > 0: "pos"
+        case None: "none"
+    a + b
+
+fn main(): print(name(Color.Red, None))

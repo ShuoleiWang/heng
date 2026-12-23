@@ -1,0 +1,60 @@
+import std.thread
+from std.thread import Mutex
+
+struct Tree:
+    left: Box[Tree]?
+    right: Box[Tree]?
+    key: int
+
+fn make(lo: int, hi: int) -> Box[Tree]?:
+    if lo >= hi: return None
+    let mid = (lo + hi) // 2
+    Some(Box(Tree(make(lo, mid), make(mid + 1, hi), mid)))
+
+trait Animal:
+    fn noise(self) -> str
+    fn legs(self) -> int: 4
+
+struct Dog:
+    name: str
+    age: u8
+impl Animal for Dog:
+    fn noise(self) -> str: f"{self.name}: 汪"
+struct Bird: wings: int
+impl Animal for Bird:
+    fn noise(self) -> str: "叽"
+    fn legs(self) -> int: 2
+
+fn fib(n: int) -> int:
+    if n < 2: return n
+    fib(n - 1) + fib(n - 2)
+
+fn risky(xs: List[int], i: int) -> int:
+    let base = 10
+    xs[i] + base
+
+fn main():
+    let t = make(0, 7)
+    let zoo: List[dyn Animal] = [Dog("旺财", 3) as dyn Animal, Bird(2) as dyn Animal]
+    var total = 0
+    for a in zoo:
+        total += a.legs()
+        print(a.noise())
+    let xs = [5, 3, 8]
+    let ys = xs.iter().map(x => x * 2).filter(x =>
+        let big = x > 6
+        big).collect()
+    print(ys, total)
+    let r = fib(5)
+    print(r)
+    let shared = Shared(Mutex([1, 2]))
+    let c = Cell(7)
+    var set = {1, 2}
+    set.add(9)
+    let s2 = shared.copy()
+    let h = thread.spawn(own () =>
+        s2.lock().push(3)
+        42)
+    print(h.join(), c.get(), set.len())
+    let mut_ref = shared.lock().len()
+    print(risky(xs, mut_ref + 3))

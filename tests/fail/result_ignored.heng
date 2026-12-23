@@ -1,0 +1,11 @@
+fn risky(n: int) -> int!:
+    if n > 3: raise "too big"
+    n
+
+fn plain() -> int:
+    risky(2)?  # error: E0346
+
+fn main():
+    risky(5)  # error: E0307
+    let x: int = risky(1)  # error: E0308
+    print(x, plain())

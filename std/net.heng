@@ -1,0 +1,114 @@
+## Networking: TCP connections and listeners. Addresses are written `"host:port"`.
+##
+##     var c = net.connect("example.com:80")?
+##     c.write("GET / HTTP/1.0\r\n\r\n")?
+##     print(c.read_all()?)
+## zh: 网络：TCP 连接与监听。地址写作 `"主机:端口"`。
+##
+##     var c = net.connect("example.com:80")?
+##     c.write("GET / HTTP/1.0\r\n\r\n")?
+##     print(c.read_all()?)
+from std.core.panic import tr
+from std.io import Reader, Writer
+from std.os import last_error, _c
+from std.time import Duration
+
+extern fn rt_tcp_connect(host: ptr[u8], port: ptr[u8], timeout_ms: int) -> i32
+extern fn rt_tcp_listen(host: ptr[u8], port: ptr[u8]) -> i32
+extern fn rt_tcp_accept(fd: i32) -> i32
+extern fn rt_tcp_address(fd: i32, peer: i32, out: ptr[u8], cap: int) -> int
+extern fn rt_set_timeout(fd: i32, ms: int)
+extern fn close(fd: i32) -> i32
+
+## Splits `host:port`; supports `[::1]:80`
+## zh: 拆分 `主机:端口`，支持 `[::1]:80`
+fn split_address(addr: str) -> (str, str)!:
+    let Some(i) = addr.rfind(":") else: raise tr(f"`{addr}` needs a port, like `localhost:8080`", f"`{addr}` 缺少端口，应当像 `localhost:8080`")
+    let (h, p) = (ref addr[..i], ref addr[i + 1..])
+    if int.parse(p).is_err(): raise tr(f"`{p}` is not a port number", f"`{p}` 不是端口号")
+    let host = if h.starts_with("[") and h.ends_with("]"): h[1..h.len() - 1] else: h
+    (host.copy(), p.copy())
+
+fn _address(fd: i32, peer: bool) -> str:
+    var b = List[u8].filled(96, 0)
+    let n = unsafe: rt_tcp_address(fd, peer as i32, b._ptr, 96)
+    b.truncate(n.max(0))
+    str.from_utf8_lossy(b)
+
+## A TCP connection. Writes are buffered, and the buffer is sent automatically before reading
+## zh: 一条 TCP 连接。写入有缓冲，读取之前会自动把缓冲的内容发出去
+struct Stream:
+    _out: Writer
+    _in: Reader
+    fn _of(fd: int, own name: str) -> Self: Self(Writer.from_fd(fd, name.copy(), false), Reader.from_fd(fd, name))
+    fn write(mut self, s: str) -> ()!: self._out.write(s)
+    fn write_bytes(mut self, b: List[u8]) -> ()!: self._out.write_bytes(b)
+    fn flush(mut self) -> ()!: self._out.flush()
+    ## Whether the other side has closed the connection; waits when nothing is left to read
+    ## zh: 对方是否已经关闭连接；没有读到的内容时会等待
+    fn at_end(mut self) -> bool!:
+        self._out.flush()?
+        self._in.at_end()
+    ## Reads a line without its line break; None when the other side closes the connection. An error when a line is longer than `limit` bytes
+    ## zh: 读一行，不含换行符；对方关闭连接时返回 None。一行超过 `limit` 个字节时出错
+    fn read_line(mut self, limit: int = int.max_value()) -> str?!:
+        self._out.flush()?
+        self._in.read_line(limit)
+    ## Reads up to n bytes; an empty list means that the other side has closed
+    ## zh: 读最多 n 个字节；空列表表示对方已关闭
+    fn read(mut self, n: int) -> List[u8]!:
+        self._out.flush()?
+        self._in.read(n)
+    fn read_exact(mut self, n: int) -> List[u8]!:
+        self._out.flush()?
+        self._in.read_exact(n)
+    ## Reads until the other side closes the connection
+    ## zh: 读到对方关闭连接
+    fn read_all(mut self) -> str!:
+        self._out.flush()?
+        self._in.read_all()
+    fn read_bytes(mut self) -> List[u8]!:
+        self._out.flush()?
+        self._in.read_bytes()
+    ## Reading and writing fail after this long without progress
+    ## zh: 读写超过这么久没有进展就出错
+    fn set_timeout(mut self, d: Duration): unsafe: rt_set_timeout(self._in._fd, (d.nanos() // 1000000).max(1))
+    ## The address of the other side
+    ## zh: 对方的地址
+    fn peer(self) -> str: _address(self._in._fd, true)
+    fn local(self) -> str: _address(self._in._fd, false)
+
+## Connects; gives up after 30 seconds by default
+## zh: 建立连接；超时默认 30 秒
+fn connect(addr: str, timeout: Duration = Duration.of_nanos(30000000000)) -> Stream!:
+    let (h, p) = split_address(addr)?
+    let (ch, cp) = (_c(h)?, _c(p)?)
+    let fd = unsafe: rt_tcp_connect(ch.ptr(), cp.ptr(), timeout.nanos() // 1000000)
+    if fd < 0: raise last_error(tr(f"cannot connect to `{addr}`", f"无法连接 `{addr}`"))
+    Stream._of(fd as int, addr.copy())
+
+## A port waiting for connections
+## zh: 等待别人连接的端口
+@unique
+struct Listener:
+    _fd: i32
+    fn _of(fd: i32) -> Self: Self(fd)
+    ## Waits for the next connection
+    ## zh: 等待下一条连接
+    fn accept(self) -> Stream!:
+        let fd = unsafe: rt_tcp_accept(self._fd)
+        if fd < 0: raise last_error(tr("cannot accept a connection", "无法接受连接"))
+        Stream._of(fd as int, _address(fd, true))
+    ## The actual address; with port 0 the system chooses one, and this tells you which
+    ## zh: 实际监听的地址；端口写 0 时由系统分配，用它得知结果
+    fn address(self) -> str: _address(self._fd, false)
+impl Drop for Listener:
+    fn drop(mut self): _ = unsafe: close(self._fd)
+## Starts listening, for example `net.listen("127.0.0.1:8080")?`
+## zh: 开始监听，例如 `net.listen("127.0.0.1:8080")?`
+fn listen(addr: str) -> Listener!:
+    let (h, p) = split_address(addr)?
+    let (ch, cp) = (_c(h)?, _c(p)?)
+    let fd = unsafe: rt_tcp_listen(ch.ptr(), cp.ptr())
+    if fd < 0: raise last_error(tr(f"cannot listen on `{addr}`", f"无法监听 `{addr}`"))
+    Listener._of(fd)

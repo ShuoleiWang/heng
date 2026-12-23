@@ -1,0 +1,4 @@
+# 推断不出泛型参数
+fn which[T]() -> T?: None
+fn no_hint():
+    let a = which()  # error: E0301

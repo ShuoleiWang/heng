@@ -1,0 +1,167 @@
+# 闭包（或特征的方法）的类型里同时有泛型参数和写明的借用时，两者可以互相变换：
+# `fn(own T) -> mut List[ref str]` 能从 `T` 里拿出可变借用，`fn(mut T, ref str)`、`fn(ref str) -> T` 能把借用装进 `T`
+
+struct V:
+    s: ref str
+struct F:
+    g: fn() -> str
+
+# 从泛型的值里拿出可变借用，往里存
+fn a1[T](own x: T, f: fn(own T) -> mut List[ref str], s: str): f(x).push(ref s)  # error: E0409
+fn a2[T](own x: T, f: fn(own T) -> mut List[ref str]):
+    let s = "abc".repeat(10)
+    f(x).push(ref s)  # error: E0403
+struct W3[T]:
+    x: T
+    f: fn(own T) -> mut List[ref str]
+fn a3[T](own w: W3[T], s: str):  # error: E0409
+    let f = w.f
+    f(w.x).push(ref s)
+
+# 从泛型的值里拿出借用，返回时没有说明
+fn b1[T](own x: T, f: fn(own T) -> ref str) -> ref(f) str: f(x)  # error: E0404
+
+# 把借用装进泛型的值
+fn c1[T](own x: T, f: fn(own T, ref str), s: str): f(x, s)  # error: E0409
+fn c2[T](f: fn(ref str) -> T) -> T:
+    let s = "abc".repeat(10)
+    f(s)  # error: E0404
+fn c3[T](mut out: List[T], f: fn(ref str) -> T):
+    let s = "abc".repeat(10)
+    out.push(f(s))  # error: E0403
+fn c4[T](mut out: T, f: fn(mut T, List[ref str])):
+    let s = "abc".repeat(10)
+    f(mut out, [ref s])  # error: E0403
+fn c5[T](mut out: T, f: fn(mut T, own V)):
+    let s = "abc".repeat(10)
+    f(mut out, V(ref s))  # error: E0403
+fn c6[T](f: fn(own V) -> T) -> T:
+    let s = "abc".repeat(10)
+    f(V(ref s))  # error: E0404
+fn c7[A](text: str, own init: A, f: fn(mut A, ref str)) -> A:  # error: E0409
+    var acc = init
+    for l in text.lines(): f(mut acc, l)
+    acc  # error: E0404
+fn c8[T, U](mk: fn(ref str) -> T, f: fn(own T) -> U) -> U:
+    let s = "abc".repeat(10)
+    f(mk(s))  # error: E0404
+struct H9[T]:
+    f: fn(ref str) -> T
+impl[T] H9[T]:
+    fn go(self) -> T:
+        let s = "abc".repeat(10)
+        (self.f)(s)  # error: E0404
+struct H10[P, T]:
+    f: fn(own P) -> T
+fn c10[T](h: H10[ref str, T]) -> T:
+    let s = "abc".repeat(10)
+    (h.f)(ref s)  # error: E0404
+fn c11[T, I: Iterator[fn(ref str) -> T]](own it: I, mut out: List[T]):
+    let s = "abc".repeat(10)
+    for f in it: out.push(f(s))  # error: E0403
+fn c12_in[T, U](own x: T, f: fn(own T, own U), own u: U): f(x, u)
+fn c12[T](own x: T, f: fn(own T, own ref str), s: str): c12_in(x, f, ref s)  # error: E0409
+
+# 闭包也一样
+fn d1[T](f: fn(own F) -> T) -> T:
+    let s = "abc".repeat(10)
+    f(F(() => s.copy()))  # error: E0404
+fn d2[T](x: T, f: fn(T, own F)):
+    let s = "abc".repeat(10)
+    f(x, F(() => s.copy()))  # error: E0412
+fn d3[T](own x: T, f: fn(own T, ref str)):  # error: E0409
+    let s = "abc".repeat(10)
+    let g = (own y: T) => f(y, s)  # error: E0404, E0403
+    g(x)
+fn d4[T](mk: fn() -> T, own v: F, f: fn(T, own F)): f(mk(), v)  # error: E0412
+
+# `dyn` 的方法
+trait Conv[T, U]:
+    fn conv(self, own t: T) -> U
+struct Id
+impl[A] Conv[A, A] for Id:
+    fn conv(self, own t: A) -> A: t
+trait Make[T]:
+    fn make(self, own s: V) -> T
+impl Make[V] for Id:
+    fn make(self, own s: V) -> V: s
+struct Holder[T, U]:
+    d: dyn Conv[T, U]
+impl[T, U] Holder[T, U]:
+    fn go(self, own x: T) -> U: self.d.conv(x)
+fn f1[T](d: dyn Make[T]) -> T:
+    let s = "abc".repeat(10)
+    d.make(V(ref s))  # error: E0404
+fn f2[T, U](d: dyn Conv[T, U], own x: T) -> U: d.conv(x)
+
+# 特征的方法
+trait Sink:
+    fn put(mut self, own s: V)
+struct W5:
+    l: mut List[V]
+impl Sink for W5:
+    fn put(mut self, own s: V): self.l.push(s)
+fn e1[T: Sink](mut out: T):
+    let s = "abc".repeat(10)
+    out.put(V(ref s))  # error: E0403
+# 签名看得出来：由调用者检查
+fn e2[T: Sink](mut out: T, xs: List[ref str]):
+    for x in xs: out.put(V(x))
+fn e3[T: Sink](own p: (T, V)):
+    var q = p
+    q.0.put(q.1)
+trait Both[U]:
+    fn get(self) -> U
+    fn put(mut self, own u: U)
+    fn shift(mut self): self.put(self.get())
+struct W6[U]:
+    a: U
+    l: mut List[U]
+impl[U: Copy] Both[U] for W6[U]:
+    fn get(self) -> U: self.a.copy()
+    fn put(mut self, own u: U): self.l.push(u)
+fn e4[U, T: Both[U]](mut t: T): t.put(t.get())
+fn e5[T](words: List[ref str], mut acc: T, f: fn(mut T, ref str)): for w in words: f(mut acc, w)
+fn e6[T](mut xs: List[T], f: fn(mut T)): for x in mut xs: f(mut x)
+
+fn main():
+    var a: List[V] = []
+    var b: List[ref str] = []
+    if true:
+        let t = "abc".repeat(10)
+        var w = W5(mut a)
+        e2(mut w, [ref t])  # error: E0403
+    print(a.len())
+    if true:
+        let t = "abc".repeat(10)
+        e3((W5(mut a), V(ref t)))  # error: E0403
+    print(a.len())
+    if true:
+        let t = "abc".repeat(10)
+        var w = W6(ref t, mut b)  # error: E0403
+        w.shift()
+    print(b)
+    if true:
+        let t = "abc".repeat(10)
+        var w = W6(ref t, mut b)  # error: E0403
+        e4(mut w)
+    print(b)
+    if true:
+        let t = "abc".repeat(10)
+        e5([ref t], mut b, (mut o, w) => o.push(w))  # error: E0403
+    print(b)
+    if true:
+        let t = "abc".repeat(10)
+        var ls = [(mut b, ref t)]  # error: E0403
+        e6(mut ls, (mut l) => l.0.push(l.1))
+    print(b)
+    var o = ref "z"
+    if true:
+        let t = "abc".repeat(10)
+        o = ref f2(Id() as dyn Conv[ref str, ref str], ref t)  # error: E0406
+    print(o)
+    let h: Holder[ref str, ref str] = Holder(Id() as dyn Conv[ref str, ref str])
+    if true:
+        let t = "abc".repeat(10)
+        o = h.go(ref t)  # error: E0406
+    print(o)

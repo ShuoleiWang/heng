@@ -1,0 +1,188 @@
+# 闭包把借用存进它的参数，或者带着借用活得太久
+
+# 闭包把捕获的借用存进自己的 mut 参数
+fn apply01[T](mut x: T, f: fn(mut T)): f(mut x)
+fn main01():
+    var out: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        apply01(mut out, (mut z) => z.push(ref s))  # error: E0403
+    print(out)
+
+fn apply02(mut x: List[ref str], f: fn(mut List[ref str])): f(mut x)
+fn main02():
+    var out: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        apply02(mut out, (mut z) => z.push(ref s))  # error: E0403
+    print(out)
+
+# 闭包把一个参数的借用存进另一个 mut 参数
+fn each203(mut out: List[ref str], f: fn(str, mut List[ref str])):
+    let tmp = "y".repeat(30)
+    f(tmp, mut out)
+fn main03():
+    var out: List[ref str] = []
+    each203(mut out, (x, mut o) => o.push(ref x))  # error: E0409
+    print(out)
+
+fn each204(mut out: List[ref str], f: fn(own ref str, mut List[ref str])):
+    let tmp = "y".repeat(30)
+    f(ref tmp, mut out)  # error: E0403
+fn main04():
+    var out: List[ref str] = []
+    each204(mut out, (own x, mut o) => o.push(x))
+    print(out)
+
+struct H18:
+    f: fn(mut List[ref str])
+fn main18():
+    var out: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        let h = H18((mut z) => z.push(ref s))  # error: E0403
+        (h.f)(mut out)
+    print(out)
+
+fn main19():
+    var out: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        let f = (mut z: List[ref str]) => z.push(ref s)  # error: E0403
+        f(mut out)
+    print(out)
+
+# own 闭包把自己带走的值借出去
+fn main20():
+    var out: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        let f = own (mut z: List[ref str]) => z.push(ref s)  # error: E0409
+        f(mut out)
+    print(out)
+
+fn main21():
+    var r = ref "无"
+    if true:
+        let s = "x".repeat(30)
+        let f = own () => ref s
+        r = ref f()  # error: E0403
+    print(r)
+
+struct App30:
+    f: fn()
+fn mk30() -> App30:
+    let s = "x".repeat(30)
+    App30(() => print(s))  # error: E0404
+fn main30(): (mk30().f)()
+
+fn feed36[T, U](own t: T, mut u: U, f: fn(own T, mut U)): f(t, mut u)
+fn main36():
+    var out: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        feed36([ref s], mut out, (own x, mut o) => o.append(x))  # error: E0403
+    print(out)
+
+fn main43():
+    var xs: List[List[ref str]] = [[], []]
+    if true:
+        let s = "x".repeat(30)
+        xs.iter_mut().each(x => x.push(ref s))  # error: E0403
+    print(xs)
+
+fn main44():
+    var m: Map[str, List[ref str]] = {"a": []}
+    if true:
+        let s = "x".repeat(30)
+        m.get_mut("a").unwrap().push(ref s)  # error: E0403
+        m.values_mut().each(v => v.push(ref s))
+    print(m)
+
+fn main45():
+    var m: Map[str, List[ref str]] = {}
+    if true:
+        let s = "x".repeat(30)
+        m.entry_with("a".copy(), () => [ref s])  # error: E0403
+    print(m)
+
+struct App46:
+    fs: List[fn()]
+    fn on(mut self, own f: fn()): self.fs.push(f)
+fn main46():
+    var a = App46([])
+    if true:
+        let s = "x".repeat(30)
+        a.on(() => print(s))  # error: E0403, E0404
+    (a.fs[0])()
+
+fn main47():
+    var best: ref str? = None
+    if true:
+        let xs = ["b".repeat(30), "a".repeat(30)]
+        best = xs.iter().min_by(x => x.len())  # error: E0403
+    print(best)
+
+fn main54():
+    var ys: List[List[ref str]] = [[], []]
+    if true:
+        let xs = ["x".repeat(30), "y".repeat(30)]
+        xs.iter().zip(ys.iter_mut()).each(own p => p.1.push(p.0))  # error: E0403
+    print(ys)
+
+struct Pair66:
+    a: ref str
+    b: mut List[ref str]
+fn main66():
+    let f = (mut p: Pair66) => p.b.push(p.a)
+    var ys: List[ref str] = []
+    if true:
+        let s = "x".repeat(30)
+        var p = Pair66(ref s, mut ys)  # error: E0403
+        f(mut p)
+    print(ys)
+
+fn main69():
+    var out: List[ref str] = []
+    if true:
+        let xs = ["a".repeat(30), "b".repeat(30)]
+        let r = xs.iter().fold([], (own acc: List[ref str], s) =>  # error: E0403
+            acc.push(s)
+            acc
+        )
+        out = r
+    print(out)
+
+struct Later80:
+    f: fn(own List[ref str], mut List[ref str])
+    fn go(self, own s: List[ref str], mut out: List[ref str]): (self.f)(s, mut out)
+fn main80():
+    var out: List[ref str] = []
+    let l = Later80((own x: List[ref str], mut o: List[ref str]) =>
+        for y in own x: o.push(y)
+    )
+    if true:
+        let s = "x".repeat(30)
+        l.go([ref s], mut out)  # error: E0403
+    print(out)
+
+fn main():
+    main01()
+    main02()
+    main03()
+    main04()
+    main18()
+    main19()
+    main20()
+    main21()
+    main30()
+    main36()
+    main43()
+    main44()
+    main45()
+    main46()
+    main47()
+    main54()
+    main66()
+    main69()
+    main80()

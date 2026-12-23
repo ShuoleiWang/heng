@@ -1,0 +1,49 @@
+# Releases the version named in Cargo.toml: press Run workflow on the Actions page, or push a tag such as v0.1.0
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Check the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$(node -p 'require("./editors/vscode/package.json").version')" = "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install clang
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang-18
+
+      - name: Package
+        run: scripts/package.sh
+
+      - name: Test
+        run: cargo test --locked --target x86_64-unknown-linux-musl
+        env:
+          HENG_CLANG: clang-18
+
+      - name: Release
+        run: |
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Heng $VERSION" --notes-file notes.md \
+            out/heng-linux-x86_64.tar.gz out/heng-lang.vsix out/SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}

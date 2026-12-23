@@ -1,0 +1,12 @@
+# 常量里的闭包：类型看不出它捕获了什么，所以要看它的初值
+struct Handler:
+    f: fn(int) -> int
+fn made() -> fn() -> int:
+    let c = Shared(Cell(0))
+    own () => c.get()
+const F1: fn() -> int = made()  # error: E0246
+const F2: List[fn() -> int] = [Shared(Cell(1))].into_iter().map((own c) => own () => c.get()).collect()  # error: E0246
+const F3: List[fn() -> int] = (0..2).iter().map(_ => made()).collect()  # error: E0246
+const OK4: Map[str, fn(int, int) -> int] = {"+": (a: int, b: int) => a + b, "-": (a: int, b: int) => a - b}
+const OK5: List[fn(int) -> int] = (0..3).iter().map(i => own (y: int) => i + y).collect()
+const OK6: Handler = Handler(x => x + 1)

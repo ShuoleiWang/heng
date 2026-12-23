@@ -1,0 +1,40 @@
+# `heng cost` 的用例：报告必须与 cost.out 一致
+import std.thread
+
+trait Shape:
+    fn area(self) -> float
+
+struct Circle:
+    r: float
+impl Shape for Circle:
+    fn area(self) -> float: 3.0 * self.r * self.r
+
+struct Name:
+    text: str
+
+fn cheap(xs: List[int], n: Name) -> int:
+    var s = 0
+    for x in xs: s += x
+    for d in [1, 2, 3]: s += d
+    if n.text == "a" and s in [4, 5]: s = -s
+    s + [31, 28, 31][n.text.len() % 3]
+
+fn copies(n: Name, xs: List[int]) -> (str, List[int]):
+    (n.text.copy(), xs.copy())
+
+fn builds(n: int) -> List[str]:
+    var out: List[str] = []
+    for i in 0..n:
+        out.push(f"第 {i} 项")
+    out
+
+fn calls(shapes: List[dyn Shape], f: fn(int) -> int) -> float:
+    var s = 0.0
+    for x in shapes: s += x.area()
+    s + f(1)
+
+fn spawns(own xs: List[int]) -> int: thread.spawn(own () => cheap(xs, Name("a"))).join()
+
+fn main():
+    let shapes = [Circle(1.0) as dyn Shape]
+    print(cheap([1], Name("b")), copies(Name("c"), [2]), builds(2), calls(shapes, x => x + 1), spawns([3]))

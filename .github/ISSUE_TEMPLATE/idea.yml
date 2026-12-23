@@ -1,0 +1,24 @@
+name: Idea · 建议
+description: An improvement to the language, library or tools · 语言、标准库或工具的改进
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is the problem · 遇到了什么麻烦
+      description: How you have to do it today, and what is awkward about it · 现在要怎么写，麻烦在哪里
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like instead · 希望怎样
+    validations:
+      required: true
+  - type: checkboxes
+    id: questions
+    attributes:
+      label: For changes to the language · 如果是语言的改动
+      options:
+        - label: The compiler can tell by itself, so nobody should have to write it · 编译器自己能确定（那就不该让人写）
+        - label: It costs something at run time, so it has to be visible · 运行时要花钱（那就必须看得见）

@@ -1,0 +1,40 @@
+# 闭包没写返回类型时，`?` 与 `raise` 让编译器推断出它可能失败
+import std.fs
+
+struct User:
+    name: str
+    tags: List[str]
+
+fn double(x: int) -> int!: if x > 100: raise f"{x} 太大" else: x * 2
+
+fn main() -> ()!:
+    let words = ["1", "2", "x"]
+    # 收集成一列结果
+    let parsed = words.iter().map(w => int.parse(w)? + 1).collect()
+    for r in parsed:
+        match r:
+            case Ok(n): print(n)
+            case Err(e): print("错误：", e, sep="")
+    let first = () => words.get(9) ?? raise "没有第 9 个"
+    print(first().unwrap_err())
+    let twice = (x: int) => double(double(x)?)
+    print(twice(3)?, twice(60).unwrap_err())
+    # 尾表达式是已有的位置：借出来，再包进 Ok
+    let u = User("小衡", ["a", "b"])
+    let tag = (i: str) => u.tags[int.parse(i)?]
+    print(tag("1")?, tag("?").is_err())
+    # 对 Option 用 ?：结果是可能不存在的值
+    let m = {"a": "长长的", "b": ""}
+    let len = (k: str) => m.get(k)?.chars().next()?
+    print(len("a"), len("b"), len("c"))
+    # 多行闭包，没有结果的闭包
+    let check = (path: str) =>
+        if not fs.exists(path): raise "没有这个文件"
+        print("在")
+    check("/")?
+    print(check("/没有").unwrap_err())
+    fn go(n: int) -> int!:
+        if n < 0: return -1
+        let k = double(n)?
+        k + 1
+    print(go(-5), go(5), go(500))

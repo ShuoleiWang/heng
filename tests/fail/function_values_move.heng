@@ -1,0 +1,5 @@
+struct User:
+    name: str
+fn main():
+    let names = ["a"]
+    print(names.iter().map(User).collect())  # error: E0401

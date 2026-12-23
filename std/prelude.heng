@@ -1,0 +1,15 @@
+## The names that are available without an import.
+## zh: 不需要 import 就能用的名字。
+from std.core.traits import Show, Eq, Ord, Hash, Copy, Plain, Drop, Send, Share, Deref, DerefMut, Number, Sum
+from std.core.traits import Add, Sub, Mul, Div, Rem, BitOr, BitAnd, BitXor, Neg, AddAssign, SubAssign, MulAssign, DivAssign
+from std.core.option import Option, Result, Error
+from std.core.mem import Box, Shared, Weak, Cell, drop, replace, swap
+from std.core.str import str, Pattern
+from std.core.list import List
+from std.core.map import Map, Set, Hasher
+from std.core.iter import Iterator, Range
+from std.core.fmt import Formatter
+from std.core.panic import panic, todo
+from std.core.num import parse_int
+from std.core.intrinsics import discriminant
+import std.core.tuple as _tuple

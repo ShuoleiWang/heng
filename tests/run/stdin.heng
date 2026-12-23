@@ -1,0 +1,26 @@
+# 标准输入输出：逐行读、提示后读、读剩下的全部；写入器和 `print` 的先后次序
+import std.io
+
+fn main() -> ()!:
+    let name = io.input("名字：") ?? "没有"
+    print(f"[{name}]")
+    # Windows 的换行和空行
+    print(io.read_line(), io.read_line())
+    for line in io.lines():
+        if line == "end": break
+        print(line.words().map(w => int.parse(w).unwrap()).sum())
+    let rest = io.read_all()?
+    print(rest.len(), rest.lines().count(), rest.lines().last())
+    print(io.read_line(), io.read_all()?.is_empty())
+    # 用写入器输出的内容，和 `print` 输出的内容，次序就是写的次序
+    var w = io.stdout()
+    print("一")
+    w.write_line("二")?
+    w.flush()?
+    print("三")
+    w.write_bytes("四\n".bytes())?
+    w.close()?
+    print("五")
+    var e = io.stderr()
+    e.write_line("写到标准错误")?
+    print(io.is_terminal())

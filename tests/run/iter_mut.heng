@@ -1,0 +1,40 @@
+# `iter_mut()` 给出的元素：闭包里可以看，最后拿到的可以改
+struct P:
+    name: str
+    age: int
+fn s1(o: (mut P)?) -> int: if let Some(x) = o: x.age else: 0
+fn s1b(o: (mut P)?) -> int:
+    match o:
+        case Some(x) if x.age > 3: x.age
+        case Some(P(name, age)): age + name.len()
+        case None: 0
+fn s2(ps: List[(int, mut P)]) -> int:
+    var t = 0
+    for i, p in ps: t += i * p.age
+    for q in ps: t += q.1.age
+    t
+struct W:
+    r: mut P
+    fn get(self) -> int: self.r.age
+    fn name(self) -> ref(self) str: self.r.name
+fn s4(mut ps: List[P]) -> int:
+    let a = ps.iter_mut().enumerate().max_by((_, p) => p.age)
+    if let Some((i, p)) = a:
+        p.age += 100
+        return i
+    0
+fn s5(mut ps: List[P]) -> int: ps.iter_mut().filter(p => p.age > 1).map(p => p.age).sum()
+fn s6(mut ps: List[P]) -> bool: ps.iter_mut().any(p => p.age > 1)
+fn main():
+    var p = P("x", 5)
+    print(s1(Some(mut p)), s1b(Some(mut p)))
+    var q = P("yy", 1)
+    print(s2([(1, mut p), (2, mut q)]))
+    print(W(mut p).get(), W(mut q).name())
+    var ps = [P("a", 1), P("b", 7), P("c", 2)]
+    print(s4(mut ps), s5(mut ps), s6(mut ps), ps)
+    var xs = ["a".copy(), "bbb".copy(), "cc".copy()]
+    if let Some(m) = xs.iter_mut().max_by(z => z.len()): m.push('!')
+    if let Some(p) = ps.iter_mut().min_by(p => p.age): p.age = 0
+    for x in xs.iter_mut().filter(x => x.len() < 3): x.push('?')
+    print(xs, ps[0].age)

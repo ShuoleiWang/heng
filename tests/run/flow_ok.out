@@ -1,0 +1,38 @@
+["bbb", "cccc"]
+[["xxx"], ["yyy"]]
+3
+let
+x
+=
+1
+5 let
+Some("ab") Some("cd")
+ef
+["a"]
+["b"]
+2
+[["aaa"], ["aaa"]]
+xxx
+5
+t
+0
+6 ["ab", "cde", "f"]
+b
+c
+a
+x
+1
+["aa", "ccc"]
+x ["甲", "丙"]
+y ["乙"]
+丙
+丙
+["aa", "lit"]
+["bb1", "bb2"]
+5
+aaa
+true
+Set()
+["a", "b"] 2
+旧 新
+[E16(name="a", peers=["lit", "one"]), E16(name="b", peers=["lit", "two"]), E16(name="c", peers=[])]

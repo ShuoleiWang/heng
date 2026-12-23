@@ -1,0 +1,116 @@
+# `dyn` 里不能带借用：类型看不出来，所以放进去的时候就要拒绝
+trait Sink:
+    fn put(mut self, own x: List[ref str])
+    fn get(self) -> str
+struct Keep:
+    r: List[ref str]
+impl Sink for Keep:
+    fn put(mut self, own x: List[ref str]): self.r = x
+    fn get(self) -> str: str(self.r)
+struct Two:
+    a: dyn Sink
+    b: int
+
+fn swap_in(mut a: dyn Sink, mut b: dyn Sink): swap(mut a, mut b)
+fn direct():
+    var k = Keep([]) as dyn Sink
+    if true:
+        let s = "z".repeat(30)
+        var j = Keep([]) as dyn Sink
+        j.put([ref s])  # error: E0406
+        swap_in(mut j, mut k)
+    print(k.get())
+
+fn made(s: str) -> dyn Sink:
+    var j = Keep([]) as dyn Sink
+    j.put([ref s])  # error: E0406
+    j
+fn field(mut t: Two, s: str): t.a.put([ref s])  # error: E0406
+
+fn generic[T: Sink](mut t: T, own xs: List[ref str]): t.put(xs)
+fn through():
+    var k = Keep([]) as dyn Sink
+    let s = "z".repeat(30)
+    generic(mut k, [ref s])  # error: E0406
+    var ok = Keep([])
+    generic(mut ok, [ref s])
+    print(k.get(), ok.get())
+
+# 泛型的内容装进 `dyn` 或闭包，再放回同一个参数：调用者从类型看不出来
+trait Named:
+    fn name(self) -> str
+struct Reg[T]:
+    xs: List[T]
+    out: List[dyn Named]
+    later: Cell[List[fn() -> str]]
+fn boxed[T: Named](own x: T) -> dyn Named: x as dyn Named
+impl[T: Named] Reg[T]:
+    fn flush(mut self): for x in own replace(mut self.xs, []): self.out.push(x as dyn Named)  # error: E0406
+    fn flush2(mut self): for x in own replace(mut self.xs, []): self.out.push(boxed(x))  # error: E0406
+    fn flush3(mut self):
+        for x in own replace(mut self.xs, []):
+            var fs = self.later.replace([])
+            fs.push(own () => x.name())
+            self.later.set(fs)  # error: E0412
+fn change[X](mut x: X, f: fn(mut X)): f(mut x)
+fn flush4[T: Named](mut r: Reg[T]): change(mut r, (mut r) => r.out.push(r.xs.pop().unwrap() as dyn Named))  # error: E0406
+trait Flush[T]:
+    fn items(mut self) -> mut List[T]
+    fn outs(mut self) -> mut List[dyn Named]
+    fn flush5(mut self) where T: Named:
+        let x = self.items().pop().unwrap() as dyn Named
+        self.outs().push(x)  # error: E0406
+
+# 交给闭包、交给别的 `dyn`、经由它们变成返回值：由调用者检查
+struct V:
+    s: ref str
+impl Named for V:
+    fn name(self) -> str: self.s.copy()
+struct Own1:
+    s: str
+impl Named for Own1:
+    fn name(self) -> str: self.s.copy()
+fn each[T: Named](own xs: List[T], f: fn(own dyn Named)):
+    for x in own xs: f(x as dyn Named)
+fn each2[T: Named](own xs: List[T], f: fn(own dyn Named)): xs.into_iter().map((own x) => x as dyn Named).each((own d) => f(d))
+fn through2[T: Named, U](own x: T, f: fn(own dyn Named) -> U) -> U: f(x as dyn Named)
+trait Slot:
+    fn keep(self, own d: dyn Named)
+struct Slots:
+    c: Cell[List[dyn Named]]
+impl Slot for Slots:
+    fn keep(self, own d: dyn Named): self.c.with(own (mut c) => c.push(d))
+fn give[T: Named](own x: T, s: dyn Slot): s.keep(x as dyn Named)
+fn give2[T: Named, S: Slot](own x: T, s: S): s.keep(x as dyn Named)  # error: E0412
+fn callers():
+    let c = Cell[List[dyn Named]]([])
+    let slots = Slots(Cell([]))
+    let s = "z".repeat(30)
+    each([V(ref s)], (own d) => c.with(own (mut v) => v.push(d)))  # error: E0406
+    each2([V(ref s)], (own d) => c.with(own (mut v) => v.push(d)))  # error: E0406
+    print(through2(V(ref s), (own d) => d).name())  # error: E0406
+    give(V(ref s), slots)  # error: E0406
+    # 没有捕获东西的闭包、结果里没有 `dyn` 的、不带借用的都可以
+    each([V(ref s)], (own d) => print(d.name()))
+    print(through2(V(ref s), (own d) => d.name().len()))
+    each([Own1("a".copy())], (own d) => c.with(own (mut v) => v.push(d)))
+    give(Own1("b".copy()), slots)
+
+# 借来的 `dyn` 后面可能带着借用，它的方法交得出新的 `dyn`
+trait Dup:
+    fn dup(self) -> dyn Named
+struct Wrap[T]:
+    v: T
+impl[T: Copy + Named] Named for Wrap[T]:
+    fn name(self) -> str: self.v.name()
+impl[T: Copy + Named] Dup for Wrap[T]:
+    fn dup(self) -> dyn Named: Wrap(self.v.copy()) as dyn Named
+fn again(d: dyn Dup) -> dyn Named: d.dup()
+fn pick(a: dyn Named, b: dyn Named) -> ref(a, b) dyn Named: if a.name().len() > b.name().len(): a else: b
+fn dups():
+    let s = "z".repeat(30)
+    let w = Wrap(V(ref s))
+    print(again(w).name())  # error: E0406
+    print(again(Wrap(Own1("c".copy()))).name())
+    # 只是借着看，没有问题
+    print(pick(w, V(ref s)).name())

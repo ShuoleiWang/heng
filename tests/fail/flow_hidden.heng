@@ -1,0 +1,161 @@
+# `Cell`、`Mutex`、`dyn` 里不能放借用
+from std.thread import Mutex
+
+trait Sink08:
+    fn put(mut self, own x: List[ref str])
+    fn get(self) -> str
+struct Keep08:
+    r: List[ref str]
+impl Sink08 for Keep08:
+    fn put(mut self, own x: List[ref str]): self.r = x
+    fn get(self) -> str: str(self.r)
+fn main08():
+    var k = Keep08([]) as dyn Sink08
+    if true:
+        let s = "z".repeat(30)
+        k.put([ref s])  # error: E0406
+    print(k.get())
+
+# 返回 Self 的特征方法带走了闭包里的借用
+trait Builder10:
+    fn with(own self, own f: fn()) -> Self
+    fn run(self)
+struct App10:
+    f: fn()
+impl Builder10 for App10:
+    fn with(own self, own f: fn()) -> App10: App10(f)
+    fn run(self): (self.f)()
+fn build10[S: Builder10](own s: S) -> S:
+    let t = "t".repeat(30)
+    s.with(() => print(t))  # error: E0412
+fn main10():
+    let a = build10(App10(() => print("无")))
+    a.run()
+
+fn main11():
+    let k = "k".copy()
+    let c = Cell(ref k)  # error: E0412
+    if true:
+        let s = "x".repeat(30)
+        c.set(ref s)
+    print(c.get())
+
+fn main12():
+    let c: Cell[List[fn()]] = Cell([])
+    if true:
+        let s = "x".repeat(30)
+        c.with((mut z) => z.push(() => print(s)))  # error: E0412, E0404
+    c.with((mut z) => (z[0])())
+
+fn main13():
+    let m: Mutex[List[ref str]] = Mutex([])  # error: E0412
+    if true:
+        let s = "x".repeat(30)
+        m.lock().push(ref s)  # error: E0412
+    print(*m.lock())
+
+struct App14:
+    hs: Shared[Cell[List[fn()]]]
+    fn on(self, own f: fn()): self.hs.with(own (mut z) => z.push(f))
+    fn fire(self): self.hs.with((mut z) => (z[0])())
+fn main14():
+    let a = App14(Shared(Cell([])))
+    if true:
+        let s = "x".repeat(30)
+        a.on(() => print(s))  # error: E0412
+    a.fire()
+
+trait Reg15:
+    fn on(self, own f: fn())
+    fn fire(self)
+struct App15:
+    hs: Shared[Cell[fn()]]
+impl Reg15 for App15:
+    fn on(self, own f: fn()): self.hs.set(f)
+    fn fire(self): self.hs.with((mut z) => z())
+fn wire15[R: Reg15](r: R):
+    let s = "x".repeat(30)
+    r.on(() => print(s))  # error: E0412
+fn main15():
+    let a = App15(Shared(Cell(() => print("无"))))
+    wire15(a)
+    a.fire()
+
+trait Reg16:
+    fn on(mut self, own f: fn())
+    fn fire(self)
+struct App16:
+    hs: List[fn()]
+impl Reg16 for App16:
+    fn on(mut self, own f: fn()): self.hs.push(f)
+    fn fire(self): (self.hs[0])()
+fn main16():
+    var a = App16([]) as dyn Reg16
+    if true:
+        let s = "x".repeat(30)
+        a.on(() => print(s))  # error: E0406
+    a.fire()
+
+trait Animal31:
+    fn name(self) -> str
+struct V31:
+    r: ref str
+impl Animal31 for V31:
+    fn name(self) -> str: self.r.copy()
+fn f31[T: Animal31](own a: T) -> dyn Animal31: a as dyn Animal31
+fn mk31() -> dyn Animal31:
+    let s = "x".repeat(30)
+    f31(V31(ref s))  # error: E0406
+fn main31(): print(mk31().name())
+
+fn f35(a: List[ref str], b: List[ref str]) -> ref(a) str:
+    let c = Shared(Cell([ref a[0]]))  # error: E0412
+    let d = c.copy()
+    d.with((mut z) => z.push(ref b[0]))
+    c.with((mut z) => z.pop().unwrap())
+fn main35():
+    let a = "a".repeat(30)
+    var r = ref a
+    if true:
+        let b = "b".repeat(30)
+        r = ref f35([ref a], [ref b])
+    print(r)
+
+fn main37():
+    let c: Cell[List[ref str]] = Cell([])  # error: E0412
+    if true:
+        let s = "x".repeat(30)
+        let f = () => c.set([ref s])
+        f()
+    c.with((mut z) => print(z))
+
+fn main72():
+    let c: Cell[fn()] = Cell(own () => print("a"))
+    if true:
+        let s = "x".repeat(30)
+        c.set(() => print(s))  # error: E0412
+    c.with((mut z) => z())
+
+struct App73:
+    hs: Shared[Cell[List[fn()]]]
+fn mk73(own f: fn()) -> App73: App73(Shared(Cell([f])))
+fn main73():
+    var a = mk73(own () => print("a"))
+    if true:
+        let s = "x".repeat(30)
+        a = mk73(() => print(s))  # error: E0412
+    a.hs.with((mut z) => (z[0])())
+
+trait Act75:
+    fn go(self)
+struct Btn75:
+    f: fn()
+impl Act75 for Btn75:
+    fn go(self): (self.f)()
+fn mk75(own f: fn()) -> dyn Act75: Btn75(f) as dyn Act75
+fn main75():
+    var a = mk75(own () => print("a"))
+    if true:
+        let s = "x".repeat(30)
+        a = mk75(() => print(s))  # error: E0406
+    a.go()

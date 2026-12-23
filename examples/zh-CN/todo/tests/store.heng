@@ -1,0 +1,24 @@
+# 集成测试：从包外面使用它的模块
+import std.fs
+import std.path
+from todo.store import Store, Priority
+
+test "存盘再读回来":
+    let dir = fs.make_temp_dir("todo")?
+    let file = path.join(dir, "list.json")
+    var s = Store.load(file)?
+    s.add("买牛奶", Priority.High, ["家"])
+    s.add("写文档", Priority.Normal, [])
+    s.finish(2)?
+    s.save(file)?
+    let back = Store.load(file)?
+    assert back.tasks == s.tasks
+    fs.remove_all(dir)?
+
+test "文件坏了要报错":
+    let dir = fs.make_temp_dir("todo")?
+    let file = path.join(dir, "list.json")
+    fs.write(file, "[{\"id\": 1}]")?
+    let e = Store.load(file).unwrap_err()
+    assert "title" in e.message(), str(e)
+    fs.remove_all(dir)?

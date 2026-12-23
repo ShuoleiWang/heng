@@ -1,0 +1,38 @@
+# 语法错误，每种一处；一处出错不影响后面的
+fn no_colon()  # error: E0101
+    print(1)
+fn match(x: int): pass  # error: E0102
+fn keyword():
+    let match = 1  # error: E0102
+fn indented():
+    let x = 1
+        let y = 2  # error: E0103
+struct Fields:
+    let a: int  # error: E0107
+fn nested_type():
+    struct Inner:  # error: E0109
+        a: int
+fn nested_import():
+    import std.fs  # error: E0110
+fn let_mut():
+    let mut x = 1  # error: E0111
+fn no_value():
+    var x: int  # error: E0112
+fn mode_in_pattern(o: int?):
+    match o:
+        case own Some(x): print(x)  # error: E0114
+        case None: pass
+fn bang(x: bool): if !x: print(1)  # error: E0115
+fn generator(xs: List[int]): print(sum(x for x in xs))  # error: E0117
+fn fn_value():
+    let f = fn g(x: int) -> int: x  # error: E0118
+fn else_if(x: int):
+    if x > 1: print(1)
+    else if x > 0: print(2)  # error: E0119
+fn spec(x: int): print(f"{x:zz}")  # error: E0120
+fn nested_generic():
+    fn id[T](own x: T) -> T: x  # error: E0121
+fn dot(x: str): print(x.)  # error: E0116
+fn no_body() -> int  # error: E0210
+@c_layout  # error: E0104
+let after_attribute = 1

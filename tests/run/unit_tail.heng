@@ -1,0 +1,33 @@
+# `()!` 函数的最后一句和 `()` 函数一样：不需要的结果被丢弃（照常释放），错误照常往上传
+struct D:
+    k: int
+impl Drop for D:
+    fn drop(mut self): print("释放", self.k)
+
+fn make(k: int) -> D!: if k < 0: raise "负数" else: D(k)
+
+fn a() -> ()!: make(1)?
+
+fn b(x: int) -> ()!:
+    if x > 0: make(x)?
+    else:
+        make(-1)?
+
+fn c(mut xs: List[D]) -> ()!:
+    print("取出")
+    xs.pop()
+
+fn d() -> ()!:
+    match make(4)?.k:
+        case 4: "四"
+        case _: raise "不是四"
+
+fn main() -> ()!:
+    a()?
+    b(2)?
+    print(b(0).unwrap_err())
+    var xs = [D(7), D(8)]
+    c(mut xs)?
+    print("还剩", xs.len())
+    d()?
+    make(9)?

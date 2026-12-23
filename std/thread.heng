@@ -1,0 +1,335 @@
+## Threads: starting and joining, parallel loops, mutexes, atomic integers and channels.
+##
+## The compiler checks the closures you hand to threads: everything they use must be safe to use from another thread.
+##
+##     let t = thread.spawn(own () => heavy(data))
+##     print(t.join())
+##
+##     let squares = thread.par_map(xs, x => x * x)
+## zh: 线程：启动与等待、并行循环、互斥锁、原子整数和通道。
+##
+## 编译器会检查交给线程的闭包：它用到的每个值都必须能安全地被别的线程使用。
+##
+##     let t = thread.spawn(own () => heavy(data))
+##     print(t.join())
+##
+##     let squares = thread.par_map(xs, x => x * x)
+from std.core.panic import tr
+from std.core.intrinsics import addr_of, forget, ref_addr, atomic_load, atomic_store, atomic_add, atomic_swap, atomic_cas, size_of
+from std.collections import Deque
+
+extern fn rt_thread_start(f: ptr[fn()]) -> u64
+extern fn rt_thread_join(t: u64)
+extern fn rt_thread_detach(t: u64)
+extern fn rt_thread_id() -> int
+extern fn rt_parallel(n: int, f: ptr[fn()])
+extern fn rt_futex_wait(p: ptr[int], old: int)
+extern fn rt_futex_wake(p: ptr[int], n: int)
+extern fn rt_cpu_count() -> int
+
+## How many threads can run at the same time
+## zh: 可以同时运行的线程数
+fn cpu_count() -> int: unsafe: rt_cpu_count()
+
+# ---------------------------------------------------------------- 启动与等待
+
+@interior
+struct _Slot[T]:
+    _v: T?
+    fn _of(own v: T?) -> Self: Self(v)
+    fn _put(self, own v: T): unsafe: ref_addr(self).get_mut()._v = Some(v)
+    fn _take(self) -> T?: unsafe: ref_addr(self).get_mut()._v.take()
+
+## A running thread. The end of its scope waits for it to finish; call `detach()` if you do not want that.
+## zh: 正在运行的线程。离开作用域时会等它结束；不想等就调用 `detach()`。
+@unique
+struct Thread[T]:
+    _h: u64
+    _out: Shared[_Slot[T]]
+    fn _new(h: u64, own out: Shared[_Slot[T]]) -> Self: Self(h, out)
+    ## Waits for the thread and takes its return value
+    ## zh: 等线程结束，取得它的返回值
+    fn join(own self) -> T:
+        var t = self
+        t._wait()
+        t._out._take().unwrap()
+    ## Stops waiting for it: the thread runs on by itself until the program exits
+    ## zh: 不再等待：线程自己继续运行，直到程序退出
+    fn detach(own self):
+        var t = self
+        unsafe: rt_thread_detach(t._h)
+        t._h = 0
+    fn _wait(mut self):
+        if self._h != 0: unsafe: rt_thread_join(self._h)
+        self._h = 0
+impl[T] Drop for Thread[T]:
+    fn drop(mut self): self._wait()
+
+## Runs a closure in a new thread
+## zh: 在新线程里运行闭包
+@thread
+fn spawn[T: Send](own f: fn() -> T) -> Thread[T]:
+    let out = Shared(_Slot[T]._of(None))
+    let back = out.copy()
+    var job: fn() = own () => back._put(f())
+    let h = unsafe: rt_thread_start(addr_of(mut job))
+    if h == 0: panic(tr("cannot start a new thread", "无法启动新线程"))
+    # 闭包已经归新线程所有
+    forget(job)
+    Thread[T]._new(h, out)
+
+# ---------------------------------------------------------------- 并行循环
+
+## Spreads 0..n over several threads, handling each index exactly once; returns when all are done
+## zh: 把 0..n 分给多个线程，每个下标恰好处理一次；全部完成后才返回
+@parallel
+fn par_for(n: int, f: fn(int), threads: int = 0):
+    if n <= 0: return
+    let k = (if threads > 0: threads else: cpu_count()).min(n)
+    if k == 1:
+        for i in 0..n: f(i)
+        return
+    # 每次领取一小段：既能平衡负载，又不会在计数器上争抢
+    let step = (n // (k * 16)).max(1)
+    let next = Atomic(0)
+    var job: fn() = () =>
+        while true:
+            let lo = next.add(step)
+            if lo >= n: break
+            for i in lo..(lo + step).min(n): f(i)
+    unsafe: rt_parallel(k, addr_of(mut job))
+
+## A parallel `map`; the results keep their order
+## zh: 并行版的 `map`，结果保持原来的顺序
+@parallel
+fn par_map[T: Share, U: Share](xs: List[T], f: fn(T) -> U) -> List[U]:
+    var out = List[U].with_capacity(xs.len())
+    let p = out._ptr
+    par_for(xs.len(), i => unsafe: (p + i).write(f(xs[i])))
+    out._len = xs.len()
+    out
+## Modifies every element in parallel
+## zh: 并行地修改每个元素
+@parallel
+fn par_each[T: Share](mut xs: List[T], f: fn(mut T)):
+    let p = xs._ptr
+    par_for(xs.len(), i => unsafe: f(mut (p + i).get_mut()))
+## Parallel reductions such as sums: each part starts from `zero()`, accumulates with `add`, and `merge` combines the parts
+## zh: 并行求和之类的归约：每段从 `zero()` 开始用 `add` 累加，最后用 `merge` 合并
+@parallel
+fn par_fold[A: Send](n: int, zero: fn() -> A, add: fn(mut A, int), merge: fn(mut A, own A)) -> A:
+    let total: Mutex[A?] = Mutex(None)
+    let k = cpu_count().min(n).max(1)
+    let next = Atomic(0)
+    let step = (n // (k * 16)).max(1)
+    par_for(k, _ =>
+        var acc = zero()
+        while true:
+            let lo = next.add(step)
+            if lo >= n: break
+            for i in lo..(lo + step).min(n): add(mut acc, i)
+        var all = total.lock()
+        match all.take():
+            case Some(x):
+                var sum = x
+                merge(mut sum, acc)
+                *all = Some(sum)
+            case None: *all = Some(acc)
+    )
+    total.into() ?? zero()
+
+# ---------------------------------------------------------------- 原子整数
+
+## An integer that several threads can read and write at the same time
+## zh: 多个线程可以同时读写的整数
+@interior
+struct Atomic:
+    _v: int
+    fn new(v: int) -> Self: Self(v)
+    fn _at(self) -> ptr[int]: unsafe: ref_addr(self._v)
+    fn get(self) -> int: unsafe: atomic_load(self._at())
+    fn set(self, v: int): unsafe: atomic_store(self._at(), v)
+    ## Adds n and returns the value before the addition
+    ## zh: 加上 n，返回相加之前的值
+    fn add(self, n: int) -> int: unsafe: atomic_add(self._at(), n)
+    ## Puts in a new value and returns the old one
+    ## zh: 换成新值，返回旧值
+    fn swap(self, v: int) -> int: unsafe: atomic_swap(self._at(), v)
+    ## Changes the value to new only when it equals old; returns whether it did
+    ## zh: 只有当前值等于 old 才换成 new；返回是否换成功
+    fn compare_set(self, old: int, new: int) -> bool: (unsafe: atomic_cas(self._at(), old, new)) == old
+impl Show for Atomic:
+    fn show(self, mut f: Formatter): self.get().show(mut f)
+
+# ---------------------------------------------------------------- 互斥锁
+
+## A lock that guards a value: the contents are only visible to whoever holds the lock, so you cannot forget to take it.
+##
+##     let total = Mutex(0)
+##     *total.lock() += 1
+## zh: 保护一个值的锁：先拿到锁才能看到里面的内容，所以不可能忘记加锁。
+##
+##     let total = Mutex(0)
+##     *total.lock() += 1
+@interior
+struct Mutex[T]:
+    _state: int  # 0 空闲，1 有人持有，2 有人持有并且有人在等
+    _owner: int
+    _value: T
+    fn new(own v: T) -> Self: Self(0, 0, v)
+    fn _word(self) -> ptr[int]: unsafe: ref_addr(self._state)
+    ## Takes the lock. The guard it returns releases the lock at the end of its scope
+    ## zh: 加锁。返回的守卫离开作用域时自动解锁
+    @track_caller
+    fn lock(self) -> ref(self) Guard[T]:
+        self._lock()
+        Guard[T]._new(unsafe: ref_addr(self))
+    ## Runs a closure while holding the lock
+    ## zh: 在持有锁的情况下运行闭包
+    @track_caller
+    @once
+    fn with[R](self, f: fn(mut T) -> R) -> R:
+        self._lock()
+        let r = f(mut (unsafe: ref_addr(self).get_mut()._value))
+        self._unlock()
+        r
+    ## Takes the contents out; the lock is no longer needed
+    ## zh: 取出内容；不再需要锁
+    fn into(own self) -> T: self._value
+    @track_caller
+    fn _lock(self):
+        unsafe:
+            let w = self._word()
+            let me = rt_thread_id()
+            let o = ref_addr(self._owner)
+            if atomic_cas(w, 0, 1) != 0:
+                if atomic_load(o) == me: panic(tr("this thread already holds the lock; locking it again would wait forever", "这个线程已经持有这把锁，再次加锁会永远等下去"))
+                var spin = 0
+                while spin < 100 and atomic_load(w) != 0: spin += 1
+                while atomic_swap(w, 2) != 0: rt_futex_wait(w, 2)
+            atomic_store(o, me)
+    fn _unlock(self):
+        unsafe:
+            atomic_store(ref_addr(self._owner), 0)
+            if atomic_swap(self._word(), 0) == 2: rt_futex_wake(self._word(), 1)
+impl[T: Show] Show for Mutex[T]:
+    fn show(self, mut f: Formatter): (*self.lock()).show(mut f)
+
+## Proof of holding the lock; use it like the value inside
+## zh: 持有锁的凭证，用起来就像里面的值本身
+@view
+@unique
+@single_thread
+struct Guard[T]:
+    _m: ptr[Mutex[T]]
+    fn _new(m: ptr[Mutex[T]]) -> Self: Self(m)
+impl[T] Deref[T] for Guard[T]:
+    fn deref(self) -> ref T: unsafe: self._m.get()._value
+impl[T] DerefMut[T] for Guard[T]:
+    fn deref_mut(mut self) -> mut T: unsafe: self._m.get_mut()._value
+impl[T] Drop for Guard[T]:
+    fn drop(mut self): unsafe: self._m.get()._unlock()
+
+## A condition variable: waits for something to happen while holding a lock
+## zh: 条件变量：持有锁时等待某件事发生
+@interior
+struct Condition:
+    _seq: int
+    fn new() -> Self: Self(0)
+    ## Releases the lock while waiting for a notification and takes it again before returning. It may wake up early, so check the condition in a loop
+    ## zh: 暂时放开锁并等待通知，返回前重新持有锁。可能提前醒来，所以要放在循环里检查条件
+    fn wait[T](self, mut g: Guard[T]):
+        unsafe:
+            let s = ref_addr(self._seq)
+            let old = atomic_load(s)
+            let m = g._m.get()
+            m._unlock()
+            rt_futex_wait(s, old)
+            m._lock()
+    fn notify_one(self): self._wake(1)
+    fn notify_all(self): self._wake(0x7FFFFFFF)
+    fn _wake(self, n: int):
+        unsafe:
+            let s = ref_addr(self._seq)
+            _ = atomic_add(s, 1)
+            rt_futex_wake(s, n)
+
+# ---------------------------------------------------------------- 通道
+
+struct _Queue[T]:
+    items: Deque[T]
+    senders: int
+    receivers: int
+struct _Channel[T]:
+    q: Mutex[_Queue[T]]
+    cap: int
+    ready: Condition
+    space: Condition
+
+## Creates a channel and returns its sender and receiver. `cap` is how many values can queue up; 0 means no limit
+## zh: 创建通道，返回发送端和接收端。`cap` 是最多积压多少个，0 表示不限
+fn channel[T: Send](cap: int = 0) -> (Sender[T], Receiver[T]):
+    let c = Shared(_Channel[T](Mutex(_Queue[T](Deque[T](), 1, 1)), cap, Condition(), Condition()))
+    (Sender[T]._new(c.copy()), Receiver[T]._new(c))
+
+## The sending end of a channel. `copy()` makes more senders; the channel closes when all of them are gone
+## zh: 通道的发送端。`copy()` 可以得到更多发送端；全部离开后通道关闭
+@unique
+struct Sender[T]:
+    _c: Shared[_Channel[T]]
+    fn _new(own c: Shared[_Channel[T]]) -> Self: Self(c)
+    ## Sends a value, waiting while the channel is full. Returns false when all receivers are gone
+    ## zh: 发送一个值，通道满时等待。接收端都不在了就返回 false
+    fn send(self, own v: T) -> bool:
+        let c = ref *self._c
+        var q = c.q.lock()
+        while c.cap > 0 and q.items.len() >= c.cap and q.receivers > 0: c.space.wait(mut q)
+        if q.receivers == 0: return false
+        q.items.push(v)
+        c.ready.notify_one()
+        true
+impl[T] Copy for Sender[T]:
+    fn copy(self) -> Self:
+        self._c.q.lock().senders += 1
+        Sender[T]._new(self._c.copy())
+impl[T] Drop for Sender[T]:
+    fn drop(mut self):
+        var q = self._c.q.lock()
+        q.senders -= 1
+        if q.senders == 0: self._c.ready.notify_all()
+
+## The receiving end of a channel. `for x in rx:` keeps taking values until the channel closes
+## zh: 通道的接收端。`for x in rx:` 会一直取到通道关闭
+@unique
+struct Receiver[T]:
+    _c: Shared[_Channel[T]]
+    fn _new(own c: Shared[_Channel[T]]) -> Self: Self(c)
+    ## Takes a value, waiting when there is none. None when all senders are gone and no values are left
+    ## zh: 取一个值，没有时等待。发送端都不在了、也没有剩余的值时返回 None
+    fn recv(self) -> T?:
+        let c = ref *self._c
+        var q = c.q.lock()
+        while true:
+            if let Some(v) = q.items.pop_front():
+                if c.cap > 0: c.space.notify_one()
+                return Some(v)
+            if q.senders == 0: return None
+            c.ready.wait(mut q)
+        None
+    ## Does not wait: None when there is no value right now
+    ## zh: 不等待：现在没有值就返回 None
+    fn try_recv(self) -> T?:
+        let v = self._c.q.lock().items.pop_front()
+        if v.is_some() and self._c.cap > 0: self._c.space.notify_one()
+        v
+impl[T] Copy for Receiver[T]:
+    fn copy(self) -> Self:
+        self._c.q.lock().receivers += 1
+        Receiver[T]._new(self._c.copy())
+impl[T] Drop for Receiver[T]:
+    fn drop(mut self):
+        var q = self._c.q.lock()
+        q.receivers -= 1
+        if q.receivers == 0: self._c.space.notify_all()
+impl[T] Iterator[T] for Receiver[T]:
+    fn next(mut self) -> T?: self.recv()

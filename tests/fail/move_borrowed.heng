@@ -1,0 +1,7 @@
+fn eat(own s: List[str]): print(s)
+
+fn main():
+    let a = ["x"]
+    let r = a[0]
+    eat(a)  # error: E0407
+    print(r)

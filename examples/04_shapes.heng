@@ -1,0 +1,51 @@
+# enum + match: for a fixed set of kinds. The compiler checks that none is forgotten.
+# trait + dyn: for an open set of kinds. It costs a heap allocation and an indirect call, so `as dyn` has to be written.
+import std.math
+
+enum Shape:
+    Circle(r: float)
+    Rect(w: float, h: float)
+    Triangle(a: float, b: float, c: float)
+
+    fn area(self) -> float:
+        match self:
+            case Circle(r): math.PI * r ** 2
+            case Rect(w, h): w * h
+            case Triangle(a, b, c):
+                let p = (a + b + c) / 2
+                math.sqrt(p * (p - a) * (p - b) * (p - c))
+
+trait Animal:
+    fn name(self) -> str
+    fn sound(self) -> str: "..."
+
+    fn speak(self): print(f"{self.name()}: {self.sound()}")
+
+struct Dog:
+    age: int
+
+struct Fish
+
+impl Animal for Dog:
+    fn name(self) -> str: f"a dog aged {self.age}"
+    fn sound(self) -> str: if self.age < 1: "yip" else: "woof"
+
+impl Animal for Fish:
+    fn name(self) -> str: "a fish"
+
+## Generics are expanded at compile time, without indirect calls
+fn introduce[A: Animal](a: A): a.speak()
+
+fn main():
+    let shapes = [Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Triangle(3.0, 4.0, 5.0)]
+    for s in shapes: print(f"{s:<30} area {s.area():>6.2}")
+    let biggest = shapes.iter().max_by(s => s.area())
+    if let Some(s) = biggest: print("the largest is", s)
+
+    introduce(Dog(0))
+    let zoo: List[dyn Animal] = [Dog(3) as dyn Animal, Fish() as dyn Animal]
+    for a in zoo: a.speak()
+
+test "areas":
+    assert Shape.Rect(2.0, 3.0).area() == 6.0
+    assert (Shape.Triangle(3.0, 4.0, 5.0).area() - 6.0).abs() < 1e-9

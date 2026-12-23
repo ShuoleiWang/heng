@@ -1,0 +1,223 @@
+## Formatting: what f-strings, print and `str(x)` have in common.
+## zh: 格式化：f-string、print 和 `str(x)` 的共同基础。
+
+## Alignment, width, precision and so on, from the part after the colon in `f"{x:>8.2f}"`.
+## zh: 对齐、宽度、精度等格式要求，来自 `f"{x:>8.2f}"` 冒号后面的部分。
+struct _Spec:
+    fill: char = ' '
+    align: int = 0  # -1 左，0 默认，1 右，2 居中
+    plus: bool = false
+    zero: bool = false
+    width: int = 0
+    prec: int = -1
+    kind: char = ' '  # d x X o b f e g % s
+    comma: bool = false
+    alt: bool = false
+
+## A buffer that collects text. An implementation of `Show` writes into it.
+## zh: 收集文本的缓冲区。实现 `Show` 时往里写。
+struct Formatter:
+    _buf: str
+    _quote: bool
+    _spec: _Spec
+
+    fn new() -> Self: Self(str.new(), false, _Spec())
+    ## Writes some text
+    ## zh: 写入一段文本
+    fn write(mut self, s: str): self._buf.push_str(s)
+    ## Writes one character
+    ## zh: 写入一个字符
+    fn push(mut self, c: char): self._buf.push(c)
+    ## Writes an element of a container: strings get quotes
+    ## zh: 写入容器中的一个元素：字符串会带引号
+    fn nested[T: Show](mut self, x: T):
+        let q = self._quote
+        self._quote = true
+        x.show(mut self)
+        self._quote = q
+    ## The requested number of decimals, for example 2 for `f"{x:.2f}"`; None when there is no request
+    ## zh: 小数位数要求，例如 `f"{x:.2f}"` 是 2；没有要求时为 None
+    fn precision(self) -> int?: if self._spec.prec < 0: None else: Some(self._spec.prec)
+    ## Takes the result
+    ## zh: 取出结果
+    fn finish(own self) -> str: self._buf
+    fn _append_to(own self, mut s: str):
+        s.push_str(self._buf)
+        let b = self.finish()
+        unsafe: rt_buf_give(b._ptr, b._cap)
+        forget(b)
+    ## `f.write(f"…")` writes straight into f: uses a fresh format state meanwhile and restores the old one afterwards
+    ## zh: `f.write(f"…")` 直接写进 f：期间使用全新的格式状态，之后恢复
+    fn _enter(mut self) -> (_Spec, bool):
+        let old = (self._spec, self._quote)
+        self._spec = _Spec()
+        self._quote = false
+        old
+    fn _leave(mut self, own old: (_Spec, bool)):
+        self._spec = old.0
+        self._quote = old.1
+
+    ## Writes one value as requested, then pads it to the width
+    ## zh: 按格式要求写一个值，然后补齐宽度
+    fn _with[T: Show](mut self, x: T, fill: char, align: int, plus: bool, zero: bool, width: int, prec: int, kind: char, comma: bool, alt: bool):
+        let old = self._spec
+        self._spec = _Spec(fill, align, plus, zero, width, prec, kind, comma, alt)
+        let at = self._buf.len()
+        let right = is_number[T]()
+        x.show(mut self)
+        self._spec = old
+        if prec >= 0 and not right: self._cut(at, prec)
+        if width > 0: self._pad(at, fill, if align == 0: (if right: 1 else: -1) else: align, zero and align == 0, width)
+    ## For text, the precision is the maximum number of characters
+    ## zh: 精度用于文本时表示最多保留多少个字符
+    fn _cut(mut self, at: int, n: int):
+        var (i, k) = (at, 0)
+        while i < self._buf.len():
+            if self._buf.is_boundary(i):
+                if k == n: break
+                k += 1
+            i += 1
+        self._buf.truncate(i)
+    fn _pad(mut self, at: int, fill: char, align: int, zero: bool, width: int):
+        let have = self._buf[at..].chars().len()
+        if have >= width: return
+        let n = width - have
+        if zero:
+            # 0 补在符号和 0x 前缀之后
+            var i = at
+            if i < self._buf.len() and (self._buf[i] == '-' or self._buf[i] == '+'): i += 1
+            self._buf.insert(i, "0".repeat(n))
+            return
+        let left = if align < 0: 0 elif align == 2: n // 2 else: n
+        let pad = str(fill)
+        if left > 0: self._buf.insert(at, pad.repeat(left))
+        for _ in left..n: self._buf.push(fill)
+    fn _quoted(mut self, s: str, q: char):
+        self.push(q)
+        for c in s:
+            match c:
+                case '\n': self.write("\\n")
+                case '\t': self.write("\\t")
+                case '\r': self.write("\\r")
+                case '\\': self.write("\\\\")
+                case _:
+                    if c == q: self.push('\\')
+                    if (c as int) < 32:
+                        self.write("\\u{")
+                        self._digits(c as u64, 16, false)
+                        self.write("}")
+                    else: self.push(c)
+        self.push(q)
+    ## Appends the digits of an unsigned integer
+    ## zh: 追加无符号整数的数字
+    fn _digits(mut self, v: u64, base: u64, upper: bool):
+        var (n, t) = (1, v // base)
+        while t > 0:
+            t //= base
+            n += 1
+        self._buf.reserve(n)
+        var p = unsafe: self._buf._ptr + (self._buf._len + n)
+        self._buf._len += n
+        t = v
+        if base == 10:
+            for _ in 0..n:
+                p = p - 1
+                unsafe: p.write((48 + t % 10) as u8)
+                t //= 10
+            return
+        for _ in 0..n:
+            p = p - 1
+            let d = (t % base) as u8
+            unsafe: p.write(if d < 10: 48 + d elif upper: 55 + d else: 87 + d)
+            t //= base
+    ## Integers: sign, base and thousands separators
+    ## zh: 整数：处理符号、进制、千分位
+    fn _int(mut self, neg: bool, v: u64):
+        let s = self._spec
+        if s.kind == 'f' or s.kind == 'e' or s.kind == 'g' or s.kind == '%':
+            self._float(if neg: -(v as float) else: v as float, false)
+            return
+        if neg: self._buf.push('-') elif s.plus: self._buf.push('+')
+        match s.kind:
+            case 'x' | 'X':
+                if s.alt: self.write("0x")
+                self._digits(v, 16, s.kind == 'X')
+            case 'b':
+                if s.alt: self.write("0b")
+                self._digits(v, 2, false)
+            case 'o':
+                if s.alt: self.write("0o")
+                self._digits(v, 8, false)
+            case _:
+                let at = self._buf.len()
+                self._digits(v, 10, false)
+                if s.comma: self._commas(at, self._buf.len())
+    fn _commas(mut self, from: int, end: int):
+        var i = end - 3
+        while i > from:
+            self._buf.insert(i, ",")
+            i -= 3
+    fn _float(mut self, x: float, single: bool):
+        let s = self._spec
+        if s.plus and x >= 0.0: self._buf.push('+')
+        let at = self._buf.len()
+        self._buf.reserve(400)
+        let v = if s.kind == '%': x * 100.0 else: x
+        let n = unsafe: rt_fmt_float(self._buf._ptr + self._buf._len, v, s.prec, s.kind as i32, single as i32)
+        self._buf._len += n
+        if s.comma:
+            var (a, e) = (at, at)
+            if self._buf[a] == '-': a += 1
+            e = a
+            while e < self._buf.len() and self._buf[e] >= '0' and self._buf[e] <= '9': e += 1
+            self._commas(a, e)
+        if s.kind == '%': self._buf.push('%')
+
+@intrinsic
+fn is_number[T]() -> bool
+extern fn rt_fmt_float(p: ptr[u8], x: float, prec: int, kind: i32, single: i32) -> int
+
+# ---------------------------------------------------------------- 输出
+
+extern fn rt_print(fd: i32, p: ptr[u8], n: int)
+extern fn rt_buf_take(cap: ptr[int]) -> ptr[u8]
+extern fn rt_buf_give(p: ptr[u8], cap: int)
+
+## The formatter behind `print` and `s += f"…"`: reuses the buffer cached in the thread instead of allocating every time
+## zh: `print` 和 `s += f"…"` 用的格式化器：复用线程里缓存的缓冲区，不必每次分配
+fn print_begin() -> Formatter:
+    var cap = 0
+    let p = unsafe: rt_buf_take(addr_of(mut cap))
+    var f = Formatter()
+    f._buf._ptr = p
+    f._buf._cap = cap
+    f
+fn print_end(own f: Formatter, to_stderr: bool):
+    let b = f.finish()
+    unsafe:
+        rt_print(if to_stderr: 2 else: 1, b._ptr, b._len)
+        rt_buf_give(b._ptr, b._cap)
+    forget(b)
+
+impl Show for bool:
+    fn show(self, mut f: Formatter): f.write(if self: "true" else: "false")
+impl Eq for bool:
+    fn eq(self, other: Self) -> bool: self == other
+impl Ord for bool:
+    fn cmp(self, other: Self) -> int: self as int - other as int
+impl Hash for bool:
+    fn hash(self, mut h: Hasher): h.int(self as u64)
+impl Copy for bool:
+    fn copy(self) -> Self: self
+impl[T] Show for ptr[T]:
+    fn show(self, mut f: Formatter):
+        f.write("0x")
+        f._digits((unsafe: self as int) as u64, 16, false)
+impl[T] Eq for ptr[T]:
+    fn eq(self, other: Self) -> bool: self == other
+impl[T] Hash for ptr[T]:
+    fn hash(self, mut h: Hasher): h.int((unsafe: self as int) as u64)
+impl[T] Copy for ptr[T]:
+    fn copy(self) -> Self: self
+impl Show for never:
+    fn show(self, mut f: Formatter): pass

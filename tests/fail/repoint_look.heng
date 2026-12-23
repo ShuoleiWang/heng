@@ -1,0 +1,7 @@
+# 只读地遍历时不能让元素指向别处；存着的是只读借用时，也不能经由它修改
+fn main():
+    let text = "the cat sat".copy()
+    var views = [ref text]
+    for v in mut views: v.push('a')  # error: E0310
+    for v in views: v = ref text  # error: E0310
+    print(views)

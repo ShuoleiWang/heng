@@ -1,0 +1,44 @@
+# 局部变量的借用存进调用者的变量：函数返回时它就不存在了
+@view
+struct V:
+    r: ref str
+    k: int
+fn a(mut out: List[ref str]):
+    let s = "x".repeat(3)
+    out.push(ref s)  # error: E0403
+fn b(mut out: List[ref str]):
+    let s = "x".repeat(3)
+    out.push(ref s.trim())  # error: E0403
+fn c(mut out: List[ref str]):
+    let s = "x".repeat(3)
+    out.push(s.trim())  # error: E0403
+fn d(mut out: List[ref str]):
+    let s = "x".repeat(3)
+    out.push(s[1..])  # error: E0403
+fn e(mut v: V):
+    let s = "x".repeat(3)
+    v = V(ref s, 1)  # error: E0403
+fn f(mut v: V):
+    let s = "x".repeat(3)
+    v = V(s.trim(), 1)  # error: E0403
+fn g(mut v: V):
+    let s = "x".repeat(3)
+    v.r = s.trim()  # error: E0403
+fn h(mut v: V):
+    let s = "x".repeat(3)
+    v.r = ref s  # error: E0403
+fn i(mut v: V):
+    let s = "x".repeat(3)
+    let t = s.trim()  # error: E0403
+    v.r = t
+fn j(mut v: V):
+    v = V("x".repeat(3).trim(), 1)  # error: E0403
+fn k(mut v: V) -> int:
+    let s = "x".repeat(3)
+    v = V(s.trim(), 1)  # error: E0403
+    s.len()
+fn l(mut out: List[ref str]):
+    for i in 0..3:
+        let s = "x".repeat(i)
+        out.push(s.trim())  # error: E0403
+fn main(): print(1)

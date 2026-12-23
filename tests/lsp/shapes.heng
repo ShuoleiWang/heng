@@ -1,0 +1,51 @@
+# 图形
+import std.math
+from std.json import ToJson
+
+## 平面上的点。
+struct Point:
+    x: float
+    ## 纵坐标
+    y: float
+
+    ## 到原点的距离
+    fn length(self) -> float:
+        math.sqrt(self.x * self.x + self.y * self.y)
+
+enum Shape:
+    ## 圆
+    Circle(center: Point, r: float)
+    Square(side: float)
+    Empty
+
+trait Area:
+    ## 面积
+    fn area(self) -> float
+
+impl Area for Shape:
+    fn area(self) -> float:
+        match self:
+            case Circle(_, r): 3.14 * r * r
+            case Square(s): s * s
+            case Empty: 0.0
+
+fn total(shapes: List[Shape], scale: float = 1.0) -> float:
+    var sum = 0.0
+    for s in shapes:
+        sum += s.area() * scale
+    sum
+
+fn eat(own names: List[str], loud: bool) -> int:
+    names.len()
+
+fn main():
+    let p = Point(3.0, 4.0)
+    let shapes = [Shape.Circle(p, 2.0), Shape.Square(1.5), Shape.Empty]
+    print(p.length(), total(shapes, scale=2.0))
+    var names = ["甲", "乙"]
+    names.push("丙".copy())
+    let lens = names.iter().map(x => x.len()).collect()
+    print(eat(names, true), lens)
+
+test "面积":
+    assert Shape.Square(2.0).area() == 4.0

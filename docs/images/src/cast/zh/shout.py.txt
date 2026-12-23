@@ -1,0 +1,10 @@
+def shout(words: list[str]) -> str:
+    loud = []
+    for w in words:
+        if len(w) > 3:
+            loud.append(w.upper())
+    return ' '.join(loud)
+
+def main():
+    names = ['hey', 'hello', 'heng']
+    print(f'{shout(names)}!')

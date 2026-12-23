@@ -1,0 +1,53 @@
+# Errors are ordinary return values: `T!` is “a T or an error”, and `?` hands the error to the caller.
+# A program that forgets to handle an error does not compile.
+import std.fs
+
+enum BankError:
+    ## Not enough money
+    Insufficient(need: int, have: int)
+    NoAccount(name: str)
+
+impl Show for BankError:
+    fn show(self, mut f: Formatter):
+        match self:
+            case Insufficient(need, have): f.write(f"not enough money: need {need}, have only {have}")
+            case NoAccount(name): f.write(f"there is no account named {name}")
+
+struct Bank:
+    accounts: Map[str, int]
+
+    fn balance(self, name: str) -> int!BankError:
+        self.accounts.get(name) ?? raise BankError.NoAccount(name.copy())
+
+    fn transfer(mut self, from: str, to: str, amount: int) -> ()!BankError:
+        let have = self.balance(from)?
+        if have < amount: raise BankError.Insufficient(amount, have)
+        _ = self.balance(to)?  # make sure the other account exists before touching any money
+        self.accounts[from] -= amount
+        self.accounts[to] += amount
+
+fn total_of(path: str) -> int!:
+    var sum = 0
+    for i, line in fs.read(path)?.lines().enumerate():
+        sum += int.parse(line.trim()).context(f"line {i + 1}")?
+    sum
+
+fn main() -> ()!:
+    var bank = Bank({"Ada": 100, "Grace": 20})
+    bank.transfer("Ada", "Grace", 30)?
+    print(bank.accounts)
+
+    match bank.transfer("Grace", "Ada", 80):
+        case Ok(_): print("transferred")
+        case Err(e): print("failed:", e)
+    if let Err(e) = bank.transfer("Ada", "Linus", 1): print("failed:", e)
+
+    let dir = fs.make_temp_dir()?
+    let file = f"{dir}/numbers.txt"
+    fs.write(file, "3\n4\nfive\n")?
+    match total_of(file):
+        case Ok(n): print(n)
+        case Err(e): print(e)
+    fs.write(file, "3\n4\n5\n")?
+    print("total", total_of(file)?)
+    fs.remove_all(dir)?

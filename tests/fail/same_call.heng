@@ -1,0 +1,7 @@
+fn add(mut xs: List[int], ys: List[int]):
+    for y in ys: xs.push(y)
+
+fn main():
+    var a = [1]
+    add(mut a, a)  # error: E0402
+    print(a)

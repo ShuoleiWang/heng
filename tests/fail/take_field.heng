@@ -1,0 +1,13 @@
+# 不能从 mut 借用里拿走一部分而不留下新值
+struct Queue:
+    items: List[str]
+    name: str
+    fn drain(mut self) -> List[str]:
+        let old = self.items
+        self.items = []  # error: E0402
+        old  # error: E0401
+    fn give(mut self) -> str: self.name  # error: E0401
+    fn give_ref(self) -> str: self.name  # error: E0401
+fn main():
+    var q = Queue([], "一")
+    print(q.drain(), q.give(), q.give_ref())

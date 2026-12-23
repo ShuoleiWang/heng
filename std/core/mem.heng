@@ -1,0 +1,259 @@
+## Memory: raw pointers, allocation, Box, Shared and Cell.
+## zh: 内存：裸指针、分配、Box、Shared、Cell。
+
+extern fn malloc(n: int) -> ptr[u8]
+extern fn realloc(p: ptr[u8], n: int) -> ptr[u8]
+extern fn free(p: ptr[u8])
+extern fn memcmp(a: ptr[u8], b: ptr[u8], n: int) -> i32
+extern fn memchr(p: ptr[u8], c: i32, n: int) -> ptr[u8]
+
+impl[T] ptr[T]:
+    fn null() -> Self: unsafe: 0 as ptr[T]
+    ## A pointer that is not null but points nowhere: used by empty containers
+    ## zh: 不指向任何东西、但不为空的指针：空容器使用它
+    fn dangling() -> Self: unsafe: 16 as ptr[T]
+    fn is_null(self) -> bool: self == ptr[T].null()
+    ## Reads the value bit by bit (do not use the original afterwards unless T is plain data)
+    ## zh: 按位读出值（之后原处不应再被使用，除非 T 是朴素数据）
+    unsafe fn read(self) -> T: ptr_read(self)
+    ## Writes without destroying the old value
+    ## zh: 直接写入，不析构旧值
+    unsafe fn write(self, own v: T): ptr_write(self, v)
+    @unbound
+    unsafe fn get(self) -> ref T: ptr_ref(self)
+    @unbound
+    unsafe fn get_mut(self) -> mut T: ptr_mut(self)
+
+fn alloc[T](n: int) -> ptr[T]:
+    let p = unsafe: malloc(n * size_of[T]())
+    if p.is_null(): out_of_memory()
+    unsafe: p as ptr[T]
+unsafe fn resize_mem[T](p: ptr[T], n: int) -> ptr[T]:
+    let q = realloc(p as ptr[u8], n * size_of[T]())
+    if q.is_null() and n > 0: out_of_memory()
+    q as ptr[T]
+unsafe fn dealloc[T](p: ptr[T]): free(p as ptr[u8])
+## Destroys a value right away instead of at the end of its scope
+## zh: 立即析构一个值，不必等到作用域结束
+fn drop[T](own x: T): pass
+## Puts in a new value and takes the old one: `let old = replace(mut self.items, [])`
+## zh: 放进新值，取走旧值：`let old = replace(mut self.items, [])`
+fn replace[T](mut x: T, own value: T) -> T:
+    unsafe:
+        let p = addr_of(mut x)
+        let old = p.read()
+        p.write(value)
+        old
+## Swaps two values; to swap two items of a list, use `xs.swap(i, j)`
+## zh: 交换两处的值；交换列表里的两项用 `xs.swap(i, j)`
+fn swap[T](mut a: T, mut b: T):
+    unsafe:
+        let (p, q) = (addr_of(mut a), addr_of(mut b))
+        let old = p.read()
+        p.write(q.read())
+        q.write(old)
+fn out_of_memory() -> never: panic(tr("out of memory", "内存不足"))
+
+# ---------------------------------------------------------------- Box
+
+## A single value on the heap, for recursive types and very large values.
+## zh: 放在堆上的单个值。用于递归类型和很大的值。
+@nonnull
+struct Box[T]:
+    _p: ptr[T]
+
+    fn new(own v: T) -> Self:
+        let p = alloc[T](1)
+        unsafe: p.write(v)
+        Self(p)
+    ## Moves the value back out and frees the box
+    ## zh: 把值搬回来，释放盒子
+    fn into(own self) -> T:
+        let p = self._p
+        forget(self)
+        unsafe:
+            let v = p.read()
+            dealloc(p)
+            v
+
+impl[T] Drop for Box[T]:
+    fn drop(mut self):
+        unsafe:
+            drop_at(self._p)
+            dealloc(self._p)
+impl[T] Deref[T] for Box[T]:
+    fn deref(self) -> ref T: unsafe: self._p.get()
+impl[T] DerefMut[T] for Box[T]:
+    fn deref_mut(mut self) -> mut T: unsafe: self._p.get_mut()
+impl[T: Copy] Copy for Box[T]:
+    fn copy(self) -> Self: Box(unsafe: self._p.get().copy())
+impl[T: Show] Show for Box[T]:
+    fn show(self, mut f: Formatter): unsafe: self._p.get().show(mut f)
+impl[T: Eq] Eq for Box[T]:
+    fn eq(self, other: Self) -> bool: unsafe: self._p.get() == other._p.get()
+impl[T: Ord] Ord for Box[T]:
+    fn cmp(self, other: Self) -> int: unsafe: self._p.get().cmp(other._p.get())
+impl[T: Hash] Hash for Box[T]:
+    fn hash(self, mut h: Hasher): unsafe: self._p.get().hash(mut h)
+
+# ---------------------------------------------------------------- Shared
+
+struct _Counted[T]:
+    strong: int
+    weak: int
+    value: T
+
+## Shared ownership with a reference count. `copy()` only increments the count; the value is freed when its last owner goes away.
+## The count is atomic, so it can be shared between threads. The contents are read-only: to modify them, put them in a `Cell` or `Mutex`.
+## zh: 引用计数的共享所有权。`copy()` 只增加计数；最后一个持有者离开时释放。
+## 计数是原子的，所以可以跨线程共享。内容默认只读：要修改请放进 `Cell` 或 `Mutex`。
+@nonnull
+struct Shared[T]:
+    _p: ptr[_Counted[T]]
+
+    fn new(own v: T) -> Self:
+        let p = alloc[_Counted[T]](1)
+        unsafe: p.write(_Counted(1, 1, v))
+        Self(p)
+    ## The current number of strong references
+    ## zh: 当前有多少个强引用
+    fn count(self) -> int: unsafe: atomic_load(addr_of(mut self._p.get_mut().strong))
+    ## Whether both point to the same object
+    ## zh: 是否指向同一个对象
+    fn same(self, other: Self) -> bool: self._p == other._p
+    ## A weak reference, which does not keep the object alive; used to break cycles
+    ## zh: 不阻止释放的弱引用，用来打破环
+    fn weak(self) -> Weak[T]:
+        unsafe: atomic_add(addr_of(mut self._p.get_mut().weak), 1)
+        Weak(self._p)
+    ## Direct access for modification, only when there is a single owner
+    ## zh: 只有唯一持有者时才能直接修改
+    fn get_mut(mut self) -> mut T?:
+        unsafe:
+            if atomic_load(addr_of(mut self._p.get_mut().strong)) == 1 and atomic_load(addr_of(mut self._p.get_mut().weak)) == 1: Some(mut self._p.get_mut().value)
+            else: None
+
+impl[T] Copy for Shared[T]:
+    fn copy(self) -> Self:
+        unsafe: atomic_add(addr_of(mut self._p.get_mut().strong), 1)
+        Shared[T]._from(self._p)
+impl[T] Shared[T]:
+    fn _from(p: ptr[_Counted[T]]) -> Self: Self(p)
+impl[T] Drop for Shared[T]:
+    fn drop(mut self):
+        unsafe:
+            if atomic_add(addr_of(mut self._p.get_mut().strong), -1) == 1:
+                drop_at(addr_of(mut self._p.get_mut().value))
+                if atomic_add(addr_of(mut self._p.get_mut().weak), -1) == 1: dealloc(self._p)
+impl[T] Deref[T] for Shared[T]:
+    fn deref(self) -> ref T: unsafe: self._p.get().value
+impl[T: Show] Show for Shared[T]:
+    fn show(self, mut f: Formatter): unsafe: self._p.get().value.show(mut f)
+impl[T: Eq] Eq for Shared[T]:
+    fn eq(self, other: Self) -> bool: self._p == other._p or (unsafe: self._p.get().value == other._p.get().value)
+impl[T: Ord] Ord for Shared[T]:
+    fn cmp(self, other: Self) -> int: unsafe: self._p.get().value.cmp(other._p.get().value)
+impl[T: Hash] Hash for Shared[T]:
+    fn hash(self, mut h: Hasher): unsafe: self._p.get().value.hash(mut h)
+
+## A weak reference to a `Shared`.
+## zh: `Shared` 的弱引用。
+@nonnull
+struct Weak[T]:
+    _p: ptr[_Counted[T]]
+
+    ## A strong reference, while the object is still alive
+    ## zh: 对象还活着时取得强引用
+    fn get(self) -> Shared[T]?:
+        unsafe:
+            let c = addr_of(mut self._p.get_mut().strong)
+            var n = atomic_load(c)
+            while n > 0:
+                let old = atomic_cas(c, n, n + 1)
+                if old == n: return Some(Shared[T]._from(self._p))
+                n = old
+            None
+
+impl[T] Copy for Weak[T]:
+    fn copy(self) -> Self:
+        unsafe: atomic_add(addr_of(mut self._p.get_mut().weak), 1)
+        Weak[T]._from(self._p)
+impl[T] Weak[T]:
+    fn _from(p: ptr[_Counted[T]]) -> Self: Self(p)
+impl[T] Drop for Weak[T]:
+    fn drop(mut self):
+        unsafe:
+            if atomic_add(addr_of(mut self._p.get_mut().weak), -1) == 1: dealloc(self._p)
+impl[T] Show for Weak[T]:
+    fn show(self, mut f: Formatter): f.write("Weak(…)")
+
+# ---------------------------------------------------------------- Cell
+
+## A slot that can be modified through a shared reference, within a single thread.
+## Typically used as `Shared[Cell[T]]`. Between threads, use the `Mutex` of `std.thread`.
+## zh: 可以通过共享引用修改的格子，只能在单个线程里使用。
+## 典型用法是 `Shared[Cell[T]]`。跨线程请用 `std.thread` 的 `Mutex`。
+@single_thread
+struct Cell[T]:
+    _busy: bool
+    _value: T
+
+    fn new(own v: T) -> Self: Self(false, v)
+    fn _slot(self) -> ptr[Self]: unsafe: ref_addr(self)
+    ## Puts in a new value and returns the old one
+    ## zh: 放入新值，返回旧值
+    @track_caller
+    fn replace(self, own v: T) -> T:
+        unsafe:
+            let s = mut self._slot().get_mut()
+            if s._busy: _cell_busy()
+            let p = addr_of(mut s._value)
+            let old = p.read()
+            p.write(v)
+            old
+    @track_caller
+    fn set(self, own v: T): _ = self.replace(v)
+    ## Exclusive access to the contents while the closure runs
+    ## zh: 在闭包执行期间独占地修改内容
+    @track_caller
+    @once
+    fn with[R](self, f: fn(mut T) -> R) -> R:
+        unsafe:
+            let s = mut self._slot().get_mut()
+            if s._busy: _cell_busy()
+            s._busy = true
+            let r = f(mut s._value)
+            s._busy = false
+            r
+    fn into(own self) -> T: self._value
+
+impl[T: Copy] Cell[T]:
+    ## A copy of the contents
+    ## zh: 取得内容的一份拷贝
+    @track_caller
+    fn get(self) -> T:
+        unsafe:
+            let s = mut self._slot().get_mut()
+            if s._busy: _cell_busy()
+            # `copy` 可能是用户写的，里面不能换掉正在复制的内容
+            s._busy = true
+            let r = s._value.copy()
+            s._busy = false
+            r
+
+@track_caller
+fn _cell_busy() -> never: panic(tr("this Cell is already in use", "这个 Cell 正在使用中"))
+impl[T: Copy] Copy for Cell[T]:
+    fn copy(self) -> Self: Cell(self.get())
+impl[T: Show] Show for Cell[T]:
+    ## Shown as `Cell(…)` while it is in use, for example when a cycle leads back to it
+    ## zh: 正在使用中的（例如一个环又绕回自己）显示为 `Cell(…)`
+    fn show(self, mut f: Formatter):
+        unsafe:
+            let s = mut self._slot().get_mut()
+            if s._busy:
+                f.write("Cell(…)")
+                return
+            s._busy = true
+            s._value.show(mut f)
+            s._busy = false

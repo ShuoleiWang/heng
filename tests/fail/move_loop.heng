@@ -1,0 +1,6 @@
+fn eat(own s: List[int]): print(s)
+
+fn main():
+    let a = [1, 2]
+    for i in 0..2:
+        eat(a)  # error: E0400

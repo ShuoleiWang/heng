@@ -1,0 +1,5 @@
+5 5
+13
+5 yy
+1 109 true [P(name="a", age=1), P(name="b", age=107), P(name="c", age=2)]
+["a?", "bbb!", "cc?"] 0

@@ -1,0 +1,19 @@
+struct C:
+    n: int
+
+impl C:
+    fn bump(mut self): self.n += 1
+    fn sneaky(self): self.n += 1  # error: E0310
+
+fn change(mut c: C): c.bump()
+fn look(c: C): c.n = 3  # error: E0310
+
+fn main():
+    let c = C(1)
+    c.bump()  # error: E0310
+    var d = C(2)
+    change(d)  # error: E0337
+    change(mut d)
+    let f = x => d.n = x  # error: E0318
+    look(d)
+    f(1)

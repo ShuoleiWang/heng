@@ -1,0 +1,38 @@
+# 语法会调用的方法（at、slice、iter、contains……）形状不对时，只算同名的普通方法
+struct A:
+    xs: List[int]
+    fn at(self, i: int, j: int) -> int: self.xs[i + j]
+    fn slice(self) -> int: self.xs.len()
+    fn iter(self, n: int) -> int: n
+    fn contains(self) -> bool: true
+
+struct B:
+    xs: List[int]
+    fn at(self, i: int) -> ref int: self.xs[i]
+    fn at_mut(mut self) -> mut int: self.xs[0]
+    fn iter() -> int: 1
+    fn iter_mut(self) -> int: self.xs.len()
+
+struct C:
+    xs: List[int]
+    # 会修改自己的 at 不能用于 `c[0]`：否则 `let c` 也会被改
+    fn at(mut self, i: int) -> int:
+        self.xs.push(i)
+        self.xs[i]
+
+fn main():
+    let a = A([1, 2])
+    print(a.at(0, 1), a.slice(), a.iter(3), a.contains())
+    print(a[0])  # error: E0332
+    print(a[0..1])  # error: E0332
+    print(a[-1..])  # error: E0332
+    for x in a: print(x)  # error: E0315
+    if 1 in a: print("有")  # error: E0344
+    var b = B([1, 2])
+    print(b[0])
+    b[0] = 5  # error: E0310
+    b[1] += 5  # error: E0310
+    for x in b: print(x)  # error: E0315
+    for x in mut b: print(x)  # error: E0315
+    let c = C([1])
+    print(c[0])  # error: E0332

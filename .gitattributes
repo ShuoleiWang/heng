@@ -1,0 +1,13 @@
+* text=auto eol=lf
+*.png binary
+*.gif binary
+# 测试里特意写了 Windows 换行的输入
+*.in -text
+
+# GitHub 还不认识衡：借用最接近的着色规则，不计入语言统计
+*.heng linguist-language=Janet linguist-detectable=false
+# 调试器的命令，不是批处理文件
+tests/debug/*.cmd linguist-detectable=false
+
+editors/vscode/package-lock.json linguist-generated
+docs/6-library.md linguist-generated

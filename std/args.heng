@@ -1,0 +1,199 @@
+## Parses command-line arguments and generates `--help`.
+##
+##     let a = args.Spec("greet", "Greets someone")
+##         .option("name", "n", "who to greet", default="World")
+##         .flag("loud", "l", "speak up")
+##         .rest("words", "what to say")
+##         .parse()
+##     print(a.get("name"), a.flag("loud"), a.rest())
+## zh: 命令行参数解析，自动生成 `--help`。
+##
+##     let a = args.Spec("greet", "向人问好")
+##         .option("name", "n", "向谁问好", default="世界")
+##         .flag("loud", "l", "大声一点")
+##         .rest("words", "要说的话")
+##         .parse()
+##     print(a.get("name"), a.flag("loud"), a.rest())
+from std.core.panic import tr
+import std.os
+import std.path
+
+struct _Opt:
+    name: str
+    short: str
+    help: str
+    takes_value: bool
+    default: str?
+struct _Pos:
+    name: str
+    help: str
+    default: str?
+    required: bool
+
+## Describes the arguments a program accepts
+## zh: 描述程序接受哪些参数
+struct Spec:
+    _name: str
+    _about: str
+    _opts: List[_Opt]
+    _pos: List[_Pos]
+    _rest: _Pos?
+
+    fn new(name: str, about: str = "") -> Self: Self(name.copy(), about.copy(), [], [], None)
+    ## A switch: `--loud` or `-l`. `short` may be empty
+    ## zh: 开关：`--loud` 或 `-l`。`short` 可以是空串
+    fn flag(own self, name: str, short: str, help: str) -> Self:
+        var s = self
+        s._opts.push(_Opt(name.copy(), short.copy(), help.copy(), false, None))
+        s
+    ## An option with a value: `--name value`, `--name=value` or `-n value`
+    ## zh: 带值的选项：`--name 值`、`--name=值`、`-n 值`
+    fn option(own self, name: str, short: str, help: str, own default: str? = None) -> Self:
+        var s = self
+        s._opts.push(_Opt(name.copy(), short.copy(), help.copy(), true, default))
+        s
+    ## An argument given by position; required unless it has a default
+    ## zh: 按位置给出的参数；没有默认值时必须提供
+    fn positional(own self, name: str, help: str, own default: str? = None) -> Self:
+        var s = self
+        let need = default.is_none()
+        s._pos.push(_Pos(name.copy(), help.copy(), default, need))
+        s
+    ## Takes all remaining arguments
+    ## zh: 接收剩下的全部参数
+    fn rest(own self, name: str, help: str) -> Self:
+        var s = self
+        s._rest = Some(_Pos(name.copy(), help.copy(), None, false))
+        s
+
+    ## Parses the command line of this program. On a mistake, prints an explanation and exits with code 2; `--help` prints the help text and exits
+    ## zh: 解析本程序的命令行。有误时打印说明并以退出码 2 结束；`--help` 打印帮助后结束
+    fn parse(self) -> Args:
+        match self.parse_from(os.args()):
+            case Ok(a):
+                if a.flag("help"):
+                    print(self.help())
+                    os.exit(0)
+                a.copy()
+            case Err(e):
+                eprint(f"{self._name}: {e}")
+                eprint(tr(f"Try `{self._name} --help`.", f"查看用法：`{self._name} --help`"))
+                os.exit(2)
+    ## Parses the given arguments without ever ending the program
+    ## zh: 解析给定的参数，不会结束程序
+    fn parse_from(self, argv: List[str]) -> Args!:
+        var out = Args({}, {}, [])
+        for o in self._opts: if let Some(d) = o.default: out._values[o.name.copy()] = d.copy()
+        var pos: List[str] = []
+        var i = 0
+        var only_pos = false
+        while i < argv.len():
+            let a = argv[i]
+            i += 1
+            if only_pos or not a.starts_with("-") or a == "-":
+                pos.push(a.copy())
+                continue
+            if a == "--":
+                only_pos = true
+                continue
+            if a == "--help" or a == "-h":
+                out._flags["help".copy()] = true
+                return out
+            # 拆成一个长选项，或者若干个合写的短选项
+            var value: str? = None
+            var names: List[_Opt] = []
+            if a.starts_with("--"):
+                let body = a[2..]
+                let key = match body.find("="):
+                    case Some(k):
+                        value = Some(body[k + 1..].copy())
+                        body[..k].copy()
+                    case None: body.copy()
+                let Some(k) = self._opts.iter().position(o => o.name == key) else:
+                    raise tr(f"unknown option `--{key}`", f"未知选项 `--{key}`")
+                names.push(self._opts[k].copy())
+            else:
+                for j, c in a[1..].char_indices():
+                    let c = str(c)
+                    let Some(k) = self._opts.iter().position(o => o.short == c) else: raise tr(f"unknown option `-{c}`", f"未知选项 `-{c}`")
+                    names.push(self._opts[k].copy())
+                    # `-n值`：剩下的就是它的值
+                    let after = a[1 + j + c.len()..]
+                    if self._opts[k].takes_value and not after.is_empty():
+                        value = Some(after.copy())
+                        break
+            for n, o in names.iter().enumerate():
+                if not o.takes_value:
+                    if value.is_some() and n + 1 == names.len(): raise tr(f"`--{o.name}` does not take a value", f"`--{o.name}` 不需要值")
+                    out._flags[o.name.copy()] = true
+                    continue
+                if value.is_none():
+                    if i >= argv.len(): raise tr(f"`--{o.name}` needs a value", f"`--{o.name}` 缺少值")
+                    value = Some(argv[i].copy())
+                    i += 1
+                out._values[o.name.copy()] = value.take().unwrap()
+        for k, p in self._pos.iter().enumerate():
+            if k < pos.len(): out._values[p.name.copy()] = pos[k].copy()
+            elif let Some(d) = p.default: out._values[p.name.copy()] = d.copy()
+            else: raise tr(f"missing argument <{p.name}>", f"缺少参数 <{p.name}>")
+        if pos.len() > self._pos.len():
+            if self._rest.is_none():
+                let x = pos[self._pos.len()]
+                raise tr(f"unexpected argument `{x}`", f"多余的参数 `{x}`")
+            out._rest = pos[self._pos.len()..].copy()
+        out
+
+    ## The help text
+    ## zh: 帮助文本
+    fn help(self) -> str:
+        var s = str.new()
+        if not self._about.is_empty(): s += f"{self._about}\n\n"
+        s += f"{tr("Usage: ", "用法：")}{self._name}"
+        if not self._opts.is_empty(): s += tr(" [options]", " [选项]")
+        for p in self._pos: s += if p.required: f" <{p.name}>" else: f" [{p.name}]"
+        if let Some(p) = self._rest: s += f" [{p.name}...]"
+        s += "\n"
+        var rows: List[(str, str)] = []
+        for p in self._pos: rows.push((f"  {p.name}", _with_default(p.help, p.default)))
+        if let Some(p) = self._rest: rows.push((f"  {p.name}...", p.help.copy()))
+        if not rows.is_empty():
+            s += tr("\nArguments:\n", "\n参数：\n")
+            _table(mut s, rows)
+        rows = []
+        for o in self._opts:
+            let sh = if o.short.is_empty(): "    ".copy() else: f"-{o.short}, "
+            rows.push((f"  {sh}--{o.name}{(if o.takes_value: tr(" <value>", " <值>") else: "")}", _with_default(o.help, o.default)))
+        rows.push(("  -h, --help".copy(), tr("show this help", "显示帮助").copy()))
+        s += tr("\nOptions:\n", "\n选项：\n")
+        _table(mut s, rows)
+        s.trim_end().copy()
+fn _with_default(help: str, d: str?) -> str:
+    match d:
+        case Some(v) if not v.is_empty(): f"{help}{tr(f" (default: {v})", f"（默认 {v}）")}"
+        case _: help.copy()
+# 中日韩文字占两列
+fn _width(s: str) -> int: s.chars().map(c => if c.code() >= 0x1100: 2 else: 1).sum()
+fn _table(mut out: str, rows: List[(str, str)]):
+    let w = rows.iter().map(r => _width(r.0)).max() ?? 0
+    for a, b in rows: out += f"{a}{" ".repeat(w - _width(a) + 2)}{b}\n"
+
+## The result of parsing
+## zh: 解析的结果
+struct Args:
+    _values: Map[str, str]
+    _flags: Map[str, bool]
+    _rest: List[str]
+    fn flag(self, name: str) -> bool: self._flags.get(name) ?? false
+    ## The value of an option or positional argument; None when it was not given and has no default
+    ## zh: 选项或位置参数的值；没有给出、也没有默认值时为 None
+    fn opt(self, name: str) -> ref(self) str?: self._values.get(name)
+    ## The value of an argument that always has one (required, or with a default)
+    ## zh: 必定有值的参数（必填，或者有默认值）
+    @track_caller
+    fn get(self, name: str) -> ref(self) str: self._values.get(name) ?? panic(f"--{name}")
+    ## Reads the value as an integer
+    ## zh: 当作整数读取
+    fn int(self, name: str) -> int!:
+        let v = self.get(name)
+        int.parse(v).context(f"--{name}")
+    fn rest(self) -> ref List[str]: self._rest

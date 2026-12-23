@@ -1,0 +1,10 @@
+struct P:
+    name: str
+
+impl Drop for P:
+    fn drop(mut self): print("bye")
+
+fn main():
+    let p = P("a")
+    let n = own p.name  # error: E0405
+    print(n)

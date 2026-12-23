@@ -1,0 +1,5 @@
+fn main():
+    var xs = [1, 2, 3]
+    for x in xs:
+        if x > 1: xs.push(x)  # error: E0402
+    print(xs)

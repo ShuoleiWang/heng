@@ -1,0 +1,8 @@
+fn initials(names: List[str]) -> str:
+    var out = ""
+    for n in names:
+        let upper = n.copy().upper()
+        out += upper[0..1]
+    out
+
+fn main(): print(initials(["ada", "grace"]))

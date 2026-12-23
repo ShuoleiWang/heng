@@ -1,0 +1,42 @@
+# 从 mut 借用里取走旧值、换上新值
+struct Queue:
+    items: List[str]
+    name: str
+    fn drain(mut self) -> List[str]: replace(mut self.items, [])
+    fn rename(mut self, own name: str) -> str: replace(mut self.name, name)
+
+enum State:
+    Idle
+    Running(log: List[str])
+    Done(log: List[str])
+
+# 状态机：把旧状态整个拿出来，再放进新状态
+fn step(mut s: State):
+    s = match own replace(mut s, State.Idle):
+        case Idle: State.Running(["开始"])
+        case Running(log): State.Done(log + ["结束"])
+        case Done(log): State.Done(log)
+
+struct Noisy:
+    id: int
+impl Drop for Noisy:
+    fn drop(mut self): print("释放", self.id)
+
+fn main():
+    var q = Queue(["a", "b"], "一")
+    print(q.drain(), q.rename("二"), q)
+
+    var s = State.Idle
+    for _ in 0..3:
+        step(mut s)
+        print(s)
+
+    var (a, b) = (Noisy(1), Noisy(2))
+    swap(mut a, mut b)
+    print(a.id, b.id)
+    let old = replace(mut a, Noisy(3))
+    print(old.id, a.id)
+    drop(old)
+    var (xs, ys) = ([1, 2, 3], [9])
+    swap(mut xs, mut ys)
+    print(xs, ys)

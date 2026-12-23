@@ -1,0 +1,78 @@
+# 声明里的错误
+from std.io import _STDIN  # error: E0203
+
+fn twice(): pass
+fn twice(): pass  # error: E0202
+fn generics[T, T](own x: T): pass  # error: E0202
+fn params(a: int, a: int): pass  # error: E0202
+enum Dup:
+    A
+    A  # error: E0202
+struct DupField:
+    a: int
+    a: int  # error: E0202
+struct DupMethod:
+    a: int
+    fn m(self): pass
+    fn m(self): pass  # error: E0202
+
+fn not_a_method(self): pass  # error: E0206
+fn look_twice(x: ref str): pass  # error: E0207
+fn wrong_source(a: str) -> ref(b) str: a  # error: E0208
+struct Owns:
+    a: int
+    s: str
+fn owned_field(s: Owns) -> ref(s.a) str: s.s  # error: E0241
+fn no_such_field(s: Owns) -> ref(s.zz) str: s.s  # error: E0208
+
+fn compute() -> int: 1
+const NEEDS_TYPE = compute()  # error: E0211
+
+impl Show for List[int]:  # error: E0212
+    fn show(self, mut f: Formatter): pass
+impl str:  # error: E0213
+    fn shout(self) -> str: self.upper()
+
+trait Shape:
+    fn area(self) -> float
+    fn name(self) -> str
+trait Solid(Shape):
+    fn volume(self) -> float
+struct Missing
+impl Shape for Missing:  # error: E0215
+    fn area(self) -> float: 1.0
+struct Wrong
+impl Shape for Wrong:
+    fn area(self, scale: float) -> float: scale  # error: E0216
+    fn name(self) -> str: "w"
+struct Extra
+impl Shape for Extra:
+    fn area(self) -> float: 1.0
+    fn name(self) -> str: "e"
+    fn colour(self) -> str: "red"  # error: E0217
+struct Parentless
+impl Solid for Parentless:  # error: E0218
+    fn volume(self) -> float: 1.0
+struct Same
+impl Shape for Same:
+    fn area(self) -> float: 1.0
+    fn name(self) -> str: "s"
+impl Shape for Same:  # error: E0219
+    fn area(self) -> float: 2.0
+    fn name(self) -> str: "t"
+
+impl Owns for Same: pass  # error: E0232
+fn bound[T: Owns](x: T): pass  # error: E0232
+fn too_many(x: List[int, int]): pass  # error: E0233
+fn trait_args[T: Shape[int]](x: T): pass  # error: E0233
+fn placeholder(x: List[_]): pass  # error: E0234
+fn outside() -> Self: compute()  # error: E0235
+type Loop1 = Loop2  # error: E0236
+type Loop2 = Loop1
+fn loops(x: Loop1): pass
+fn trait_as_type(x: Shape): pass  # error: E0237
+fn fn_as_type(x: compute): pass  # error: E0238
+trait Take:
+    fn take(own self)
+fn needs_size(x: dyn Take): pass  # error: E0239
+fn where_what() where int: Show: pass  # error: E0240

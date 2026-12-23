@@ -1,0 +1,49 @@
+# 三个约定：看、改、拿。
+#
+#   fn f(x: T)       看：只读借用，调用时写 f(x)
+#   fn f(mut x: T)   改：原地修改，调用时写 f(mut x)
+#   fn f(own x: T)   拿：值移动进来，调用者不能再用
+#
+# 没有生命周期标注。编译器检查借用不会比原来的值活得更久。
+
+struct Playlist:
+    title: str
+    songs: List[str]
+
+    ## 看：不复制，也不会改
+    fn longest(self) -> ref str?:
+        self.songs.iter().max_by(s => s.len())
+
+    ## 改：调用者看得见 `mut`
+    fn add(mut self, song: str):
+        self.songs.push(song.copy())
+
+    ## 拿：用完就没有了
+    fn into_songs(own self) -> List[str]: self.songs
+
+fn shout(mut words: List[str]):
+    for w in mut words: w.push_str("！")
+
+fn count_and_drop(own words: List[str]) -> int:
+    # words 在这里结束，内存立刻释放；没有垃圾回收
+    words.len()
+
+fn main():
+    var list = Playlist("夜晚", [])
+    list.add("小夜曲")
+    list.add("月光")
+    print(list.longest() ?? "（空）")
+
+    var songs = list.into_songs()
+    # list 已经被拿走，再写 list.add(..) 会得到编译错误 E0400
+    shout(mut songs)
+    print(songs)
+
+    # 深拷贝有代价，所以必须写出来
+    let backup = songs.copy()
+    print(count_and_drop(own songs), backup.len())
+
+    # 朴素的值（没有资源）可以随意复制
+    let a = (1, 2.5)
+    let b = a
+    print(a, b)

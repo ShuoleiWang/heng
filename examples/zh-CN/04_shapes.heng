@@ -1,0 +1,51 @@
+# 枚举 + match：种类固定时用它，编译器会检查有没有漏掉哪一种。
+# trait + dyn：种类开放时用它，代价是一次堆分配和一次间接调用，所以要写出 `as dyn`。
+import std.math
+
+enum Shape:
+    Circle(r: float)
+    Rect(w: float, h: float)
+    Triangle(a: float, b: float, c: float)
+
+    fn area(self) -> float:
+        match self:
+            case Circle(r): math.PI * r ** 2
+            case Rect(w, h): w * h
+            case Triangle(a, b, c):
+                let p = (a + b + c) / 2
+                math.sqrt(p * (p - a) * (p - b) * (p - c))
+
+trait Animal:
+    fn name(self) -> str
+    fn sound(self) -> str: "……"
+
+    fn speak(self): print(f"{self.name()}：{self.sound()}")
+
+struct Dog:
+    age: int
+
+struct Fish
+
+impl Animal for Dog:
+    fn name(self) -> str: f"{self.age} 岁的狗"
+    fn sound(self) -> str: if self.age < 1: "呜" else: "汪"
+
+impl Animal for Fish:
+    fn name(self) -> str: "鱼"
+
+## 泛型在编译时展开，没有间接调用
+fn introduce[A: Animal](a: A): a.speak()
+
+fn main():
+    let shapes = [Shape.Circle(1.0), Shape.Rect(2.0, 3.5), Shape.Triangle(3.0, 4.0, 5.0)]
+    for s in shapes: print(f"{s:<44} 面积 {s.area():>6.2}")
+    let biggest = shapes.iter().max_by(s => s.area())
+    if let Some(s) = biggest: print("最大的是", s)
+
+    introduce(Dog(0))
+    let zoo: List[dyn Animal] = [Dog(3) as dyn Animal, Fish() as dyn Animal]
+    for a in zoo: a.speak()
+
+test "面积":
+    assert Shape.Rect(2.0, 3.0).area() == 6.0
+    assert (Shape.Triangle(3.0, 4.0, 5.0).area() - 6.0).abs() < 1e-9

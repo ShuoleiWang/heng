@@ -1,0 +1,259 @@
+import std.net
+import std.http
+import std.os
+import std.time
+import std.thread
+import std.process
+from std.process import Command
+from std.http import Response, Headers, Url
+from std.json import ToJson, FromJson
+
+struct Item:
+    id: int
+    name: str
+impl ToJson for Item
+impl FromJson for Item
+
+test "运行程序，取得输出和退出码":
+    let o = process.run(["echo", "hi  there"])?
+    assert o.ok() and o.stdout == "hi  there\n"
+    let o = process.shell("echo err >&2; exit 3")?
+    assert o.code == 3 and o.stderr == "err\n" and o.stdout == ""
+    assert process.run(["/no/such"]).is_err()
+    assert process.shell("exit 2")?.check().is_err()
+
+test "大量输入输出不会互相卡住":
+    let big = "x".repeat(1000000)
+    assert Command("cat").input(big).run()?.stdout == big
+
+test "环境变量与工作目录":
+    assert Command("sh").args(["-c", "echo $V; pwd"]).env("V", "42").dir("/").run()?.stdout == "42\n/\n"
+
+test "边写边读":
+    var c = Command("cat").spawn()?
+    for i in 0..3:
+        c.stdin.write(f"line {i}\n")?
+        c.stdin.flush()?
+        assert c.stdout.read_line()? == Some(f"line {i}")
+    assert c.wait() == 0
+
+test "启动、查询与强制结束":
+    let mut_env = Command("sh").arg("-c").arg("read x; echo got $x; exit 7")
+    var c = mut_env.spawn()?
+    assert c.try_wait() == None
+    c.stdin.write_line("go")?
+    c.close_stdin()
+    assert c.stdout.read_all()? == "got go\n" and c.wait() == 7 and c.wait() == 7 and c.try_wait() == Some(7)
+    var c = Command("sleep").arg("60").spawn()?
+    let t = time.start()
+    c.kill()
+    assert c.wait() == -9 and t.elapsed() < time.seconds(10.0)
+    c.kill()
+
+test "程序先结束时，继续写给它是错误，而不是让自己也被结束":
+    var c = Command("true").spawn()?
+    _ = c.wait()
+    assert c.stdin.write("x".repeat(200000)).is_err()
+    assert Command("true").input("x".repeat(1000000)).run()?.ok()
+
+test "参数原样传递；带 0 字节的不接受":
+    assert Command("printf").arg("%s|").args(["a b", "$HOME", "", "'\"*"]).run()?.stdout == "a b|$HOME||'\"*|"
+    assert process.run(["echo", "a\0b"]).is_err() and process.run(["echo\0x"]).is_err() and Command("true").env("A", "\0").run().is_err() and Command("true").dir("/\0").run().is_err()
+    assert Command("true").dir("/没有这个目录").run().is_err() and Command("true").status()? == 0 and Command("false").status()? == 1
+    let Err(e) = process.shell("echo 说明 >&2; exit 4")?.check() else: panic("应当失败")
+    assert str(e).contains("说明") and str(e).contains("4")
+
+test "TCP 回声":
+    let l = net.listen("127.0.0.1:0")?
+    let addr = l.address()
+    let t = thread.spawn(own () =>
+        var s = l.accept().unwrap()
+        while let Some(line) = s.read_line().unwrap(): s.write(line.upper() + "\n").unwrap()
+    )
+    if true:
+        var s = net.connect(addr)?
+        s.write("hello\nworld\n")?
+        assert s.read_line()? == Some("HELLO".copy())
+        assert s.read_line()? == Some("WORLD".copy())
+    t.join()
+
+test "TCP：地址、定长读写与超时":
+    assert net.split_address("localhost:80")? == ("localhost", "80") and net.split_address("[::1]:8080")? == ("::1", "8080") and net.split_address(":0")? == ("", "0")
+    for a in ["localhost", "a:b", "", "a:"]: assert net.split_address(a).is_err(), a
+    let l = net.listen("127.0.0.1:0")?
+    var a = net.connect(l.address())?
+    var b = l.accept()?
+    assert a.peer() == l.address() and b.local() == l.address() and a.local() == b.peer()
+    let data = List[u8].filled(300000, 7) + [1_u8, 2, 3]
+    let t = thread.spawn(own () =>
+        a.write_bytes(data).unwrap()
+        a.flush().unwrap()
+        a
+    )
+    assert b.read_exact(300000)?.iter().all(x => x == 7) and b.read(100)? == [1, 2, 3]
+    var a = t.join()
+    b.set_timeout(time.millis(20.0))
+    let Err(e) = b.read(1) else: panic("应当超时")
+    assert str(e).contains(os.error_text(110))
+    a.write("行一\n行二")?
+    a.flush()?
+    drop(a)
+    b.set_timeout(time.seconds(10.0))
+    assert not b.at_end()? and b.read_line()? == Some("行一") and b.read_bytes()? == "行二".bytes() and b.at_end()? and b.read_line()? == None
+
+test "TCP：对方断开之后，写入是错误，而不是让程序结束":
+    let l = net.listen("127.0.0.1:0")?
+    var a = net.connect(l.address())?
+    drop(l.accept()?)
+    var failed = false
+    for _ in 0..100:
+        if a.write("x".repeat(100000)).is_err():
+            failed = true
+            break
+    assert failed
+
+test "一行太长时停下来":
+    let l = net.listen("127.0.0.1:0")?
+    var a = net.connect(l.address())?
+    var b = l.accept()?
+    a.write("abc\ndefgh\n")?
+    a.write("x".repeat(200000))?
+    a.flush()?
+    assert b.read_line(3)? == Some("abc") and b.read_line(4).is_err() and b.read_line(5)? == Some("defgh") and b.read_line(100000).is_err()
+
+test "连接失败是错误":
+    let l = net.listen("127.0.0.1:0")?
+    let addr = l.address()
+    drop(l)
+    assert net.connect(addr).is_err()
+    assert net.connect("nohost").is_err()
+
+test "HTTP 客户端与服务器":
+    let l = net.listen("127.0.0.1:0")?
+    let base = "http://" + l.address()
+    let t = thread.spawn(own () => http.serve_on(l, req => match req.path:
+        case "/": Response.plain(f"hi {req.query.get("who") ?? "?"}")
+        case "/item":
+            match req.json[Item]():
+                case Ok(i): Response.json(Item(i.id + 1, i.name.upper()))
+                case Err(e): Response.plain(str(e), 400)
+        case "/go": Response.redirect("/?who=redirected")
+        case "/中": Response.plain("ok")
+        case _: Response.not_found()
+    , threads=3, limit=7))
+    assert http.get(base + "/?who=a%20b")?.text() == "hi a b"
+    assert http.get(base + "/nope")?.status == 404
+    assert http.post_json(base + "/item", Item(1, "pen"))?.read_json[Item]()? == Item(2, "PEN")
+    assert http.post(base + "/item", "{}")?.status == 400
+    assert http.get(base + "/go")?.text() == "hi redirected"
+    assert http.get(base + "/%E4%B8%AD")?.text() == "ok"
+    t.join()
+    assert http.get("https://x").is_err()
+
+test "头部":
+    var h = Headers()
+    h.set("Content-Type", "a")
+    h.set("content-type", "b")
+    h.add("Set-Cookie", "x=1")
+    h.add("set-cookie", "y=2")
+    assert h.get("CONTENT-TYPE") == Some("b") and h.all("Set-Cookie") == ["x=1", "y=2"] and h.get("没有") == None and h.len() == 3
+    h.set("x", "a\r\nEvil: 1")
+    assert h.get("x") == Some("a  Evil: 1") and h.get("evil") == None
+    h.remove("Set-Cookie")
+    assert [f"{k}={v}" for k, v in h] == ["content-type=b", "x=a  Evil: 1"] and not h.is_empty()
+
+test "地址":
+    let show = (u: Url) => f"{u.host} {u.port} {u.path}"
+    for (a, b) in [("http://a.b", "a.b 80 /"), ("HTTP://a:81/x/y?q=/#z", "a 81 /x/y?q=/"), ("http://a?x=/b", "a 80 /?x=/b"), ("http://[::1]:9/中 文", "::1 9 /%E4%B8%AD%20%E6%96%87"), ("http://[::1]", "::1 80 /"), ("http://a/%41\r\nX: y", "a 80 /%41%0D%0AX:%20y")]: assert show(Url.parse(a)?) == b, a
+    for a in ["a.b/c", "https://a", "ftp://a", "http://", "http:///x", "http://a:b/", ""]: assert Url.parse(a).is_err(), a
+    let base = Url.parse("http://h:8/a/b?c=1")?
+    for (a, b) in [("/x", "h 8 /x"), ("x?y", "h 8 /a/x?y"), ("?z", "h 8 /a/b?z"), ("//o/p", "o 80 /p"), ("http://o:1/p", "o 1 /p"), ("", "h 8 /a/"), ("p/q:r", "h 8 /a/p/q:r")]: assert show(base.join(a)?) == b, a
+
+## 原样发送一段文本，收下全部回答
+fn raw(addr: str, text: str) -> str!:
+    var s = net.connect(addr)?
+    s.set_timeout(time.seconds(20.0))
+    s.write(text)?
+    s.read_all()
+fn body_of(answer: str) -> str: if let Some((_, b)) = answer.split_once("\r\n\r\n"): b.copy() else: "?"
+
+test "HTTP 服务器：各种请求":
+    let l = net.listen("127.0.0.1:0")?
+    let addr = l.address()
+    let cases = [
+        ("GET /a%20b?x=1&y HTTP/1.0\r\n\r\n", 200, "GET /a b {\"x\": \"1\", \"y\": \"\"} "),
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n3;x=y\r\n中\r\n0\r\nA: b\r\n\r\n", 200, "POST / {} hello中"),
+        ("POST / HTTP/1.1\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc", 200, "POST / {} abc"),
+        ("\r\nGET /1 HTTP/1.1\r\nConnection: Close\r\n\r\n", 200, "GET /1 {} "),
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7fffffffffffffff\r\nabc", 400, "内容太大"),
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello!\r\n0\r\n\r\n", 400, "分块格式有误"),
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", 400, "不支持传输编码 `gzip`"),
+        ("POST / HTTP/1.1\r\nContent-Length: -5\r\n\r\n", 400, "`-5` 不是合法的长度"),
+        ("POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab", 400, "几个长度互相矛盾"),
+        ("POST / HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n", 400, "内容太大"),
+        ("GET / HTTP/1.1\r\nHost : a\r\n\r\n", 400, "头部格式有误"),
+        ("GET /\r\n\r\n", 400, "请求格式有误"),
+        ("G(T / HTTP/1.1\r\n\r\n", 400, "请求格式有误"),
+        ("GET / HTTP/1.1\r\n" + "X: 1\r\n".repeat(201) + "\r\n", 400, "头部太多"),
+        ("GET /none HTTP/1.1\r\nConnection: close\r\n\r\n", 204, ""),
+        ("HEAD /x HTTP/1.1\r\nConnection: close\r\n\r\n", 200, ""),
+        ("GET /bye HTTP/1.1\r\n\r\n", 200, "再见"),
+    ]
+    let n = cases.len() + 2
+    let t = thread.spawn(own () => http.serve_on(l, r => match r.path:
+        case "/none": Response(204, Headers(), [])
+        case "/bye": Response.plain("再见").with_header("Connection", "close")
+        case _: Response.plain(f"{r.method} {r.path} {r.query} {r.text()}").with_header("x-a", "1").with_header("x-a", "2")
+    , threads=2, limit=n))
+    for (ask, status, want) in cases:
+        let a = raw(addr, ask)?
+        assert a.starts_with(f"HTTP/1.1 {status} "), f"{ask}\n{a}"
+        # 服务器的说明随系统语言变化，这里只核对内容而不核对语言
+        if status != 400: assert body_of(a) == want, f"{ask}\n{a}"
+        else: assert not body_of(a).is_empty()
+    let two = raw(addr, "GET /1 HTTP/1.1\r\n\r\nPUT /2 HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 1\r\nConnection: close\r\n\r\nz")?
+    assert two.contains("GET /1 {} HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK") and body_of(two[two.find("Continue").unwrap() + 12..]) == "PUT /2 {} z" and two.count("x-a: ") == 4
+    # 收到一半就断开的客户端不影响别人
+    if true:
+        var s = net.connect(addr)?
+        s.write("GET / HTTP/1.1\r\nHal")?
+        s.flush()?
+    t.join()
+
+test "HTTP 客户端：重定向、带头部的请求与各种长度":
+    let l = net.listen("127.0.0.1:0")?
+    let other = net.listen("127.0.0.1:0")?
+    let (addr, base, away) = (l.address(), f"http://{l.address()}", other.address())
+    let t = thread.spawn(own () => http.serve_on(l, r => match r.path:
+        case "/here": Response.redirect("there?x=1")
+        case "/away": Response.redirect(f"http://{away}/z")
+        case "/loop": Response.redirect("/loop")
+        case _: Response.plain(f"{r.method} {r.path} {r.query} {r.headers.get("x-key") ?? "-"} {r.headers.get("cookie") ?? "-"} {r.text()}")
+    , threads=2, limit=17))
+    let t2 = thread.spawn(own () => http.serve_on(other, r => Response.plain(f"{r.headers.get("x-key") ?? "-"} {r.headers.get("cookie") ?? "-"}"), threads=1, limit=1))
+    var h = Headers()
+    h.set("X-Key", "k")
+    h.set("Cookie", "c")
+    let ask = (path: str) -> str! => Ok(http.request("GET", base + path, headers=h)?.text())
+    assert ask("/here")? == "GET /there {\"x\": \"1\"} k c "
+    # 换了服务器之后不再带着登录状态
+    assert ask("/away")? == "k -"
+    assert http.get(base + "/loop").is_err()
+    assert http.request("HEAD", base + "/x")?.body.is_empty() and http.request("DELETE", base + "/x")?.text() == "DELETE /x {} - - " and http.request("PUT", base + "/x", "内容".bytes())?.text() == "PUT /x {} - - 内容"
+    assert http.request("A B", base).is_err() and http.get(f"http://{addr}/中 文?问=答")?.text() == "GET /中 文 {\"问\": \"答\"} - - "
+    t.join()
+    t2.join()
+    # 自己写回答的服务器
+    let l = net.listen("127.0.0.1:0")?
+    let base = f"http://{l.address()}"
+    let answers = ["HTTP/1.1 103 Early Hints\r\nA: b\r\n\r\nHTTP/1.1 200 OK\r\n\r\n读到关闭为止", "HTTP/1.0 200\r\nTransfer-Encoding: Chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n", "HTTP/1.1 404 No\r\nContent-Length: 2\r\n\r\nxyz", "FTP\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort", ""]
+    let t = thread.spawn(own () =>
+        for a in answers:
+            var s = l.accept().unwrap()
+            while let Some(line) = s.read_line().unwrap(): if line.is_empty(): break
+            s.write(a).unwrap()
+    )
+    assert http.get(base)?.text() == "读到关闭为止" and http.get(base)?.text() == "ab"
+    let r = http.get(base)?
+    assert r.status == 404 and not r.ok() and r.text() == "xy" and http.get(base).is_err() and http.get(base).is_err() and http.get(base).is_err()
+    t.join()

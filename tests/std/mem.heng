@@ -1,0 +1,107 @@
+# std.mem：用裸指针写自己的容器
+import std.mem
+
+## 一个只会增长的栈
+struct Stack[T]:
+    _p: ptr[T]
+    _n: int
+    _cap: int
+
+    fn new() -> Self: Self(ptr[T].dangling(), 0, 0)
+    fn push(mut self, own v: T):
+        if self._n == self._cap:
+            let cap = if self._cap == 0: 2 else: self._cap * 2
+            self._p = if self._cap == 0: mem.alloc[T](cap) else: unsafe: mem.resize(self._p, cap)
+            self._cap = cap
+        unsafe: (self._p + self._n).write(v)
+        self._n += 1
+    fn pop(mut self) -> T?:
+        if self._n == 0: return None
+        self._n -= 1
+        unsafe: Some((self._p + self._n).read())
+    fn len(self) -> int: self._n
+    fn at(self, i: int) -> ref T:
+        if i < 0 or i >= self._n: panic("越界")
+        unsafe: (self._p + i).get()
+
+impl[T] Drop for Stack[T]:
+    fn drop(mut self):
+        for i in 0..self._n: unsafe: mem.drop_at(self._p + i)
+        if self._cap > 0: unsafe: mem.free(self._p)
+
+struct Noisy:
+    name: str
+    log: Shared[Cell[int]]
+impl Drop for Noisy:
+    fn drop(mut self): self.log.set(self.log.get() + 1)
+
+test "自己写的栈":
+    var s: Stack[str] = Stack()
+    for w in ["一", "二", "三", "四", "五"]: s.push(w.copy())
+    assert s.len() == 5 and s[4] == "五" and s[0] == "一"
+    assert s.pop() == Some("五")
+    assert s.len() == 4
+
+test "每个值恰好析构一次":
+    let log = Shared(Cell(0))
+    if true:
+        var s: Stack[Noisy] = Stack()
+        for i in 0..5: s.push(Noisy(f"{i}", log.copy()))
+        let last = s.pop()
+        assert last.is_some() and log.get() == 0
+        drop(last)
+        assert log.get() == 1
+    assert log.get() == 5
+    mem.forget(Noisy("不析构", log.copy()))
+    assert log.get() == 5
+
+@link("m")
+extern fn frexp(x: float, exp: ptr[i32]) -> float
+
+test "地址与大小":
+    var e = 0i32
+    let m = unsafe: frexp(8.0, mem.addr_of(mut e))
+    assert (m, e) == (0.5, 4)
+    assert mem.size_of[int]() == 8 and mem.size_of[(i32, u8)]() == 8 and mem.size_of[str?]() == mem.size_of[str]()
+    let a = [1, 2, 3, 4]
+    let b = mem.alloc[int](4)
+    unsafe:
+        mem.copy(b, a.ptr(), 4)
+        mem.copy(b + 1, b, 3)
+        assert (b.read(), (b + 1).read(), (b + 3).read()) == (1, 1, 3)
+        mem.free(b)
+
+test "Shared：同一个对象，弱引用":
+    let a = Shared("内容")
+    let b = a.copy()
+    assert a.same(b) and not a.same(Shared("内容")) and a == b and a == Shared("内容") and a.count() == 2
+    let w = a.weak()
+    assert w.get().unwrap().same(b) and a.count() == 2
+    drop(a)
+    assert b.count() == 1
+    drop(b)
+    assert w.get().is_none()
+    var c = Shared([1])
+    if let Some(x) = c.get_mut(): x.push(2)
+    let d = c.copy()
+    assert c.get_mut().is_none() and *d == [1, 2]
+
+struct Ring:
+    name: str
+    next: Cell[Shared[Ring]?]
+
+test "Cell：换掉、在闭包里修改、显示一个环":
+    let c = Cell("旧")
+    assert c.replace("新") == "旧" and c.get() == "新"
+    assert c.with((mut s) =>
+        s += "的"
+        s.len()
+    ) == 6
+    c.set(c.get() + "！")
+    assert str(c) == "新的！" and c.into() == "新的！"
+    let a = Shared(Ring("甲", Cell(None)))
+    let b = Shared(Ring("乙", Cell(Some(a.copy()))))
+    a.next.set(Some(b.copy()))
+    # 绕回自己时停下来，而不是一直显示下去
+    assert str(a) == """Ring(name="甲", next=Some(Ring(name="乙", next=Some(Ring(name="甲", next=Cell(…))))))""", str(a)
+    a.next.set(None)

@@ -1,0 +1,22 @@
+# 全局常量：`Mutex`、`Atomic`、不可变的数据、不带线程私有数据的闭包
+from std.thread import Mutex, Atomic
+trait Named(Send):
+    fn name(self) -> str
+struct A
+impl Named for A:
+    fn name(self) -> str: "a"
+struct Handler:
+    f: fn(int) -> int
+fn inc(x: int) -> int: x + 1
+const N: Atomic = Atomic(0)
+const M: Mutex[List[dyn Named]] = Mutex([])
+const OPS: Map[str, fn(int, int) -> int] = {"+": (a: int, b: int) => a + b, "-": (a: int, b: int) => a - b}
+const FS: List[fn(int) -> int] = [inc, x => x * 2]
+const ADD: List[fn(int) -> int] = (0..3).iter().map(i => own (y: int) => i + y).collect()
+const H: Handler = Handler(inc)
+const WORDS: List[str] = ["a", "b"]
+const D: Mutex[Map[str, int]] = Mutex({})
+fn main():
+    N.add(2)
+    M.with(own (mut v) => v.push(A() as dyn Named))
+    print(N.get(), M.with((mut v) => v[0].name()), OPS["+"](1, 2), FS[1](4), ADD[2](5), (H.f)(1), WORDS)

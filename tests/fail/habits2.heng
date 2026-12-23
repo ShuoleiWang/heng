@@ -1,0 +1,58 @@
+# 从 Python、Rust、C 搬过来的声明：每处只报一个错误
+import json  # error: E0201
+import os, sys  # error: E0125, E0201
+from enum import Enum  # error: E0201
+from dataclasses import dataclass  # error: E0201
+
+class Color(Enum):  # error: E0125
+    RED = 1  # error: E0125
+    GREEN = 2  # error: E0125
+
+@dataclass  # error: E0242
+class Point:  # error: E0125
+    int x  # error: E0125
+    y int  # error: E0125
+    z: int,  # error: E0125
+    w: int
+
+class Animal(object):  # error: E0125
+    name: str
+    def __init__(self, name):  # error: E0125
+        self.nom = name
+    def __str__(self):  # error: E0125
+        return self.name
+
+class Dog(Animal):  # error: E0125
+    name: str
+
+enum Shape<T>:  # error: E0125
+    Circle { r: T }  # error: E0125
+    Square(T)
+trait Area<T>:  # error: E0125
+    fn area(self) -> T
+impl<T: Copy> Area<T> for Shape<T>:  # error: E0125
+    fn area(&self) -> T:  # error: E0105
+        match self:
+            case Circle(r): r.copy()
+            case Square(a): a.copy()
+
+fn longest<'a>(a: &'a str, b: &'a str) -> &'a str: a  # error: E0125, E0105, E0108
+fn grow(xs: &mut List<int>): xs.push(1)  # error: E0105, E0125
+def add(a, b=2):  # error: E0125, E0106
+    a
+
+fn main():
+    total = 0  # error: E0230
+    for i in 0..3: total += i
+    x: int = 5  # error: E0113
+    a, b = 1, x  # error: E0230
+    a, b = b, a
+    let s = 'hello'  # error: E0009
+    let t = f'{total}: {s!r}'  # error: E0009, E0125
+    let u = r'"\d+"'  # error: E0009
+    let xs = [a, b, total]
+    print(s, t, u, xs[1:], xs[:2], xs[::2])  # error: E0125
+    global total  # error: E0125
+    if __name__ == "__main__": print(longest("a", "b"))  # error: E0230
+    print(xs.iter().map(x -> x + 1).fold(0, (a, x) -> a + x))  # error: E0125, E0125
+    let next = (n: int): int => n + 1  # error: E0125

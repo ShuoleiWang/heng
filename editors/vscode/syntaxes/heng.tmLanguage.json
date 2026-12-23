@@ -1,0 +1,106 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Heng",
+  "scopeName": "source.heng",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#attribute" },
+        { "include": "#declaration" },
+        { "include": "#string" },
+        { "include": "#number" },
+        { "include": "#keyword" },
+        { "include": "#name" },
+        { "include": "#operator" }
+      ]
+    },
+    "comment": {
+      "patterns": [
+        { "name": "comment.line.documentation.heng", "match": "(##)(?!#).*$", "captures": { "1": { "name": "punctuation.definition.comment.heng" } } },
+        { "name": "comment.line.number-sign.heng", "match": "(#).*$", "captures": { "1": { "name": "punctuation.definition.comment.heng" } } }
+      ]
+    },
+    "attribute": {
+      "match": "^\\s*(@)([\\w]+)",
+      "captures": { "1": { "name": "punctuation.definition.decorator.heng" }, "2": { "name": "entity.name.function.decorator.heng" } }
+    },
+    "declaration": {
+      "patterns": [
+        { "match": "\\b(fn)\\s+([^\\W\\d]\\w*)", "captures": { "1": { "name": "storage.type.function.heng" }, "2": { "name": "entity.name.function.heng" } } },
+        { "match": "\\b(struct|enum|trait)\\s+([^\\W\\d]\\w*)", "captures": { "1": { "name": "storage.type.heng" }, "2": { "name": "entity.name.type.heng" } } },
+        { "match": "^\\s*(type)\\s+([^\\W\\d]\\w*)(?=.*=)", "captures": { "1": { "name": "storage.type.heng" }, "2": { "name": "entity.name.type.heng" } } },
+        { "match": "^\\s*(test)(?=\\s*\")", "captures": { "1": { "name": "storage.type.test.heng" } } },
+        { "match": "^\\s*(from)\\s+([\\w.]+)\\s+(import)\\b", "captures": { "1": { "name": "keyword.control.import.heng" }, "2": { "name": "entity.name.namespace.heng" }, "3": { "name": "keyword.control.import.heng" } } },
+        { "match": "^\\s*(import)\\s+([\\w.]+)", "captures": { "1": { "name": "keyword.control.import.heng" }, "2": { "name": "entity.name.namespace.heng" } } },
+        { "match": "\\b(let|var)\\s+([^\\W\\d]\\w*)(?=\\s*[=:])", "captures": { "1": { "name": "storage.type.variable.heng" }, "2": { "name": "variable.other.definition.heng" } } },
+        { "match": "\\b(const)\\s+([^\\W\\d]\\w*)", "captures": { "1": { "name": "storage.type.variable.heng" }, "2": { "name": "variable.other.constant.heng" } } }
+      ]
+    },
+    "string": {
+      "patterns": [
+        { "name": "string.interpolated.triple.heng", "begin": "\\bf\"\"\"", "end": "\"\"\"", "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.string.end.heng" } }, "patterns": [{ "include": "#escape" }, { "include": "#interpolation" }] },
+        { "name": "string.interpolated.heng", "begin": "\\bf\"", "end": "\"|$", "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.string.end.heng" } }, "patterns": [{ "include": "#escape" }, { "include": "#interpolation" }] },
+        { "name": "string.quoted.raw.triple.heng", "begin": "\\br\"\"\"", "end": "\"\"\"", "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.string.end.heng" } } },
+        { "name": "string.quoted.raw.heng", "begin": "\\br\"", "end": "\"|$", "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.string.end.heng" } } },
+        { "name": "string.quoted.triple.heng", "begin": "\"\"\"", "end": "\"\"\"", "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.string.end.heng" } }, "patterns": [{ "include": "#escape" }] },
+        { "name": "string.quoted.double.heng", "begin": "\"", "end": "\"|$", "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.string.end.heng" } }, "patterns": [{ "include": "#escape" }] },
+        { "name": "string.quoted.single.heng", "match": "'(?:(\\\\(?:x[0-9a-fA-F]{2}|u\\{[0-9a-fA-F]+\\}|.))|[^'\\\\])'", "captures": { "1": { "name": "constant.character.escape.heng" } } }
+      ]
+    },
+    "escape": {
+      "patterns": [
+        { "name": "constant.character.escape.heng", "match": "\\\\(?:[ntr0\\\\\"'{}e]|x[0-7][0-9a-fA-F]|u\\{[0-9a-fA-F]{1,6}\\})" },
+        { "name": "invalid.illegal.escape.heng", "match": "\\\\." }
+      ]
+    },
+    "interpolation": {
+      "patterns": [
+        { "name": "constant.character.escape.heng", "match": "\\{\\{|\\}\\}" },
+        {
+          "name": "meta.interpolation.heng", "contentName": "meta.embedded.inline.heng", "begin": "\\{", "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.heng" } }, "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.heng" } },
+          "patterns": [
+            { "match": "(=)?(:)((?:.?[<>^])?\\+?#?0?\\d*,?(?:\\.\\d+)?[a-zA-Z%]?)(?=\\})", "captures": { "1": { "name": "keyword.operator.heng" }, "2": { "name": "punctuation.separator.format.heng" }, "3": { "name": "constant.other.format.heng" } } },
+            { "include": "#braces" },
+            { "include": "#code" }
+          ]
+        }
+      ]
+    },
+    "braces": { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#braces" }, { "include": "#code" }] },
+    "number": {
+      "patterns": [
+        { "name": "constant.numeric.heng", "match": "(?<![\\w])0(?:x[0-9a-fA-F_]+|b[01_]+|o[0-7_]+)(?:[iu](?:8|16|32|64))?\\b" },
+        { "name": "constant.numeric.heng", "match": "(?<![\\w])\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?(?:[iu](?:8|16|32|64)|f32|f64)?\\b" }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        { "name": "keyword.control.heng", "match": "\\b(?:if|elif|else|for|while|match|case|return|break|continue|pass|raise|assert)\\b" },
+        { "name": "keyword.operator.word.heng", "match": "\\b(?:and|or|not|in|as)\\b" },
+        { "name": "storage.modifier.heng", "match": "\\b(?:own|mut|ref|dyn|unsafe|extern)\\b" },
+        { "name": "storage.type.heng", "match": "\\b(?:fn|let|var|const|struct|enum|trait|impl|import|where)\\b" },
+        { "name": "constant.language.heng", "match": "\\b(?:true|false|None)\\b" },
+        { "name": "variable.language.self.heng", "match": "\\bself\\b" },
+        { "name": "support.type.primitive.heng", "match": "\\b(?:int|float|bool|char|str|never|ptr|i8|i16|i32|i64|u8|u16|u32|u64|f32|Self)\\b" }
+      ]
+    },
+    "name": {
+      "patterns": [
+        { "name": "entity.name.type.heng", "match": "\\b[A-Z]\\w*\\b" },
+        { "name": "entity.name.function.call.heng", "match": "\\b[^\\W\\dA-Z]\\w*(?=\\()" },
+        { "name": "variable.other.heng", "match": "\\b[^\\W\\d]\\w*\\b" }
+      ]
+    },
+    "operator": {
+      "patterns": [
+        { "name": "storage.type.function.arrow.heng", "match": "=>|->" },
+        { "name": "keyword.operator.error.heng", "match": "\\?\\??|!(?!=)" },
+        { "name": "keyword.operator.heng", "match": "\\.\\.=?|\\*\\*=?|//=?|<<=?|>>=?|[+\\-*]%=?|[+\\-*/%&|^]=?|==|!=|<=|>=|[<>=~]" },
+        { "name": "punctuation.separator.heng", "match": "[,:.]" }
+      ]
+    }
+  }
+}

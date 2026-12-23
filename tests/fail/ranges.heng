@@ -1,0 +1,10 @@
+fn a(n: int) -> int: match n:  # error: E0303
+    case ..0: 1
+    case 1..10: 2
+fn b(n: u8) -> int: match n:  # error: E0303
+    case 5..5: 1  # error: E0350
+    case 9..=3: 1  # error: E0350
+    case 10..: 2
+struct A:
+    x: A?  # error: E0214
+fn main(): print(a(1), b(2))

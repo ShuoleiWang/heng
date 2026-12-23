@@ -1,0 +1,852 @@
+## Regular expressions. Finding a match takes time proportional to the length of the text at most; no pattern suddenly becomes extremely slow.
+##
+##     let re = Regex(r"(\w+)@(\w+)\.com")?
+##     if let Some(m) = re.find(text): print(m.group(1))
+##
+## Supported: `.` `[a-z]` `[^…]` `\d \w \s \b` (upper case negates) `^ $` `* + ? {2,5}` (followed by `?` for as few as possible)
+## `(…)` `(?:…)` `(?<name>…)` `|`, and at the start `(?i)` to ignore case, `(?m)` for multiple lines, `(?s)` to let `.` match line breaks.
+## `\d` means 0–9 only; `\w` covers the letters and digits of all scripts, including Chinese characters.
+## zh: 正则表达式。找一处匹配的时间最多与文本长度成正比，不会因为某些写法突然变得极慢。
+##
+##     let re = Regex(r"(\w+)@(\w+)\.com")?
+##     if let Some(m) = re.find(text): print(m.group(1))
+##
+## 支持：`.` `[a-z]` `[^…]` `\d \w \s \b`（大写字母取反）`^ $` `* + ? {2,5}`（后加 `?` 为尽量少）
+## `(…)` `(?:…)` `(?<名字>…)` `|`，以及开头的 `(?i)` 忽略大小写、`(?m)` 多行、`(?s)` 让 `.` 匹配换行。
+## `\d` 只指 0–9；`\w` 包括各种文字的字母和数字，所以能匹配汉字。
+from std.core.panic import tr
+from std.thread import Mutex
+
+# ---------------------------------------------------------------- 语法树与指令
+
+## A set of characters: a bitmap for the first 128, binary search in ascending, non-adjacent ranges for the rest
+## zh: 一组字符：前 128 个查位图，其余的在从小到大、互不相接的区间里二分查找
+struct _Class:
+    low: u64
+    high: u64
+    ranges: List[(int, int)]
+    negated: bool
+    fn new(own ranges: List[(int, int)], negated: bool) -> Self:
+        ranges.sort()
+        var merged: List[(int, int)] = []
+        for a, b in ranges:
+            if let Some(m) = merged.get_mut(merged.len() - 1):
+                if a <= m.1 + 1:
+                    m.1 = m.1.max(b)
+                    continue
+            merged.push((a, b))
+        var bits = [0_u64, 0]
+        for a, b in merged:
+            for c in a..(b + 1).min(128): bits[c >> 6] |= 1_u64 << (c & 63)
+        if negated: bits = [~bits[0], ~bits[1]]
+        Self(bits[0], bits[1], merged, negated)
+    fn has(self, c: int) -> bool:
+        if c < 64: return self.low >> c & 1 == 1
+        if c < 128: return self.high >> (c - 64) & 1 == 1
+        _within(c, self.ranges) != self.negated
+fn _within(c: int, ranges: List[(int, int)]) -> bool:
+    var (lo, hi) = (0, ranges.len())
+    while lo < hi:
+        let mid = (lo + hi) // 2
+        if ranges[mid].1 < c: lo = mid + 1 else: hi = mid
+    lo < ranges.len() and ranges[lo].0 <= c
+
+enum _Node:
+    Empty
+    Lit(c: int)
+    Any(newline: bool)
+    Set(c: Shared[_Class])
+    At(kind: int)  # 0 开头 1 结尾 2 词边界 3 非词边界 4 行首 5 行尾
+    Seq(xs: List[_Node])
+    Alt(xs: List[_Node])
+    Group(x: Box[_Node], n: int)
+    Repeat(x: Box[_Node], lo: int, hi: int, greedy: bool)
+
+enum _Inst:
+    Char(c: int)
+    Any(newline: bool)
+    Set(c: Shared[_Class])
+    At(kind: int)
+    ## Tries two targets in turn; n is the number of this instruction among its kind
+    ## zh: 依次尝试两个去处；n 是第几条这样的指令
+    Split(a: int, b: int, n: int)
+    Jump(a: int)
+    Save(n: int)
+    Done
+
+    ## Whether the character c can pass
+    ## zh: 能不能走过字符 c
+    fn takes(self, c: int) -> bool:
+        match self:
+            case Char(x): x == c
+            case Any(newline): c >= 0 and (newline or c != 10)
+            case Set(k): c >= 0 and k.has(c)
+            case _: false
+
+struct _Parser:
+    s: List[char]
+    at: int = 0
+    groups: int = 0
+    names: Map[str, int]
+    fold: bool = false
+    multi: bool = false
+    dot_all: bool = false
+
+    fn fail[T](self, why: str) -> T!: raise tr(f"invalid regular expression at character {self.at + 1}: {why}", f"正则表达式第 {self.at + 1} 个字符处有误：{why}")
+    fn peek(self) -> char: if self.at < self.s.len(): self.s[self.at] else: '\0'
+    fn eat(mut self, c: char) -> bool:
+        if self.at < self.s.len() and self.s[self.at] == c:
+            self.at += 1
+            return true
+        false
+    fn alt(mut self) -> _Node!:
+        var xs = [self.seq()?]
+        while self.eat('|'): xs.push(self.seq()?)
+        Ok(if xs.len() == 1: xs.pop().unwrap() else: _Node.Alt(xs))
+    fn seq(mut self) -> _Node!:
+        var xs: List[_Node] = []
+        while self.at < self.s.len() and self.peek() != '|' and self.peek() != ')': xs.push(self.repeat()?)
+        Ok(if xs.len() == 1: xs.pop().unwrap() else: _Node.Seq(xs))
+    fn number(mut self) -> int?:
+        var (v, n) = (0, 0)
+        while let Some(d) = self.peek().to_digit():
+            v = v * 10 + d
+            n += 1
+            self.at += 1
+            if v > 1000: return None
+        if n == 0: None else: Some(v)
+    fn repeat(mut self) -> _Node!:
+        var x = self.atom()?
+        while true:
+            let from = self.at
+            var (lo, hi) = (0, -1)
+            if self.eat('*'): pass
+            elif self.eat('+'): lo = 1
+            elif self.eat('?'): hi = 1
+            elif self.eat('{'):
+                let Some(a) = self.number() else:
+                    self.at = from
+                    return self.fail(tr("write `\\{` for a literal brace; repetition looks like `{2,5}`", "表示花括号本身请写 `\\{`；重复次数写作 `{2,5}`"))
+                lo = a
+                hi = a
+                if self.eat(','): hi = self.number() ?? -1
+                if not self.eat('}') or (hi >= 0 and hi < lo): return self.fail(tr("invalid repetition", "重复次数有误"))
+            else: break
+            x = _Node.Repeat(Box(x), lo, hi, not self.eat('?'))
+        Ok(x)
+    fn lit(self, c: char) -> _Node:
+        if self.fold and c.is_alpha():
+            let (a, b) = (c.lower().code(), c.upper().code())
+            if a != b: return _Node.Set(Shared(_Class([(a, a), (b, b)], false)))
+        _Node.Lit(c.code())
+    fn atom(mut self) -> _Node!:
+        let c = self.peek()
+        self.at += 1
+        match c:
+            case '.': Ok(_Node.Any(self.dot_all))
+            case '^': Ok(_Node.At(if self.multi: 4 else: 0))
+            case '$': Ok(_Node.At(if self.multi: 5 else: 1))
+            case '(':
+                var n = -1
+                if self.eat('?'):
+                    if self.eat(':'): pass
+                    else:
+                        _ = self.eat('P')
+                        if not self.eat('<'): return self.fail(tr("unsupported group", "不支持的分组写法"))
+                        var name = str.new()
+                        while self.at < self.s.len() and self.peek() != '>':
+                            name.push(self.peek())
+                            self.at += 1
+                        if not self.eat('>') or name.is_empty(): return self.fail(tr("the group name is not closed", "分组名没有结束"))
+                        self.groups += 1
+                        n = self.groups
+                        self.names[name] = n
+                else:
+                    self.groups += 1
+                    n = self.groups
+                let x = self.alt()?
+                if not self.eat(')'): return self.fail(tr("missing `)`", "缺少 `)`"))
+                Ok(if n < 0: x else: _Node.Group(Box(x), n))
+            case '[': self.set()
+            case '*' | '+' | '?':
+                self.at -= 1
+                self.fail(tr("nothing to repeat", "前面没有可以重复的内容"))
+            case '\\':
+                if self.at >= self.s.len(): return self.fail(tr("incomplete escape", "转义不完整"))
+                let e = self.peek()
+                self.at += 1
+                if e == 'b': return Ok(_Node.At(2))
+                if e == 'B': return Ok(_Node.At(3))
+                if let Some(k) = _escape_class(e): return Ok(_Node.Set(Shared(k)))
+                match self.escape(e)?:
+                    case x: Ok(self.lit(x))
+            case x: Ok(self.lit(x))
+    fn escape(self, e: char) -> char!:
+        match e:
+            case 'n': Ok('\n')
+            case 't': Ok('\t')
+            case 'r': Ok('\r')
+            case '0': Ok('\0')
+            case x: if x.is_alnum(): self.fail(tr(f"unknown escape `\\{x}`", f"未知的转义 `\\{x}`")) else: Ok(x)
+    fn set(mut self) -> _Node!:
+        let negated = self.eat('^')
+        var ranges: List[(int, int)] = []
+        var first = true
+        while true:
+            if self.at >= self.s.len(): return self.fail(tr("missing `]`", "缺少 `]`"))
+            var c = self.peek()
+            if c == ']' and not first: break
+            first = false
+            self.at += 1
+            if c == '\\':
+                let e = self.peek()
+                self.at += 1
+                if let Some(sub) = _escape_class(e):
+                    if sub.negated:
+                        # 取补集
+                        var from = 0
+                        for a, b in sub.ranges:
+                            if a > from: ranges.push((from, a - 1))
+                            from = b + 1
+                        ranges.push((from, 0x10FFFF))
+                    else: ranges.extend_from(sub.ranges)
+                    continue
+                c = self.escape(e)?
+            var d = c
+            if self.peek() == '-' and self.at + 1 < self.s.len() and self.s[self.at + 1] != ']':
+                self.at += 1
+                d = self.peek()
+                self.at += 1
+                if d == '\\':
+                    d = self.escape(self.peek())?
+                    self.at += 1
+                if d < c: return self.fail(tr("the range is reversed", "范围的次序反了"))
+            ranges.push((c.code(), d.code()))
+            if self.fold:
+                for x in c.code()..=d.code().min(c.code() + 1024):
+                    if x > 0x10FFFF or (x >= 0xD800 and x < 0xE000): break
+                    let (l, u) = (char(x).lower().code(), char(x).upper().code())
+                    if l != x: ranges.push((l, l))
+                    if u != x: ranges.push((u, u))
+        self.at += 1
+        Ok(_Node.Set(Shared(_Class(ranges, negated))))
+
+fn _escape_class(e: char) -> _Class?:
+    match e:
+        case 'd': Some(_Class([(48, 57)], false))
+        case 'D': Some(_Class([(48, 57)], true))
+        case 'w': Some(_Class(_WORD.copy(), false))
+        case 'W': Some(_Class(_WORD.copy(), true))
+        case 's': Some(_Class(_SPACE.copy(), false))
+        case 'S': Some(_Class(_SPACE.copy(), true))
+        case _: None
+## `\s`: the same as `char.is_space`
+## zh: `\s`：与 `char.is_space` 相同
+const _SPACE: List[(int, int)] = _ranges("9-D 20 85 A0 1680 2000-200A 2028-2029 202F 205F 3000")
+## `\w`: letters, digits and combining marks of all scripts, and the underscore (Unicode 15.1)
+## zh: `\w`：各种文字的字母、数字、组合记号，以及下划线（Unicode 15.1）
+const _WORD: List[(int, int)] = _ranges("""
+30-39 41-5A 5F 61-7A AA B2-B3 B5 B9-BA BC-BE C0-D6 D8-F6 F8-2C1 2C6-2D1 2E0-2E4 2EC 2EE 300-374 376-37D 37F 386 388-3F5 3F7-481 483-487 48A-559
+560-588 591-5BD 5BF 5C1-5C2 5C4-5C5 5C7-5F2 610-61A 620-669 66E-6D3 6D5-6DC 6DF-6E8 6EA-6FC 6FF 710-7F5 7FA-7FD 800-82D 840-85B 860-887 889-88E
+898-8E1 8E3-963 966-96F 971-9F1 9F4-9F9 9FC 9FE-A75 A81-AEF AF9-B6F B71-BF2 C00-C6F C78-C7E C80-C83 C85-D4E D54-D78 D7A-DF3 E01-E3A E40-E4E E50-E59
+E81-F00 F18-F19 F20-F33 F35 F37 F39 F3E-F84 F86-FBC FC6 1000-1049 1050-109D 10A0-10FA 10FC-135F 1369-138F 13A0-13FD 1401-166C 166F-167F 1681-169A
+16A0-16EA 16EE-1734 1740-17D3 17D7 17DC-17F9 180B-180D 180F-193B 1946-19DA 1A00-1A1B 1A20-1A99 1AA7 1AB0-1ABD 1ABF-1B59 1B6B-1B73 1B80-1BF3 1C00-1C37
+1C40-1C7D 1C80-1CBF 1CD0-1CD2 1CD4-1FBC 1FBE 1FC2-1FCC 1FD0-1FDB 1FE0-1FEC 1FF2-1FFC 2070-2079 207F-2089 2090-209C 20D0-20DC 20E1 20E5-20F0 2102 2107
+210A-2113 2115 2119-211D 2124 2126 2128 212A-212D 212F-2139 213C-213F 2145-2149 214E 2150-2189 2460-249B 24EA-24FF 2776-2793 2C00-2CE4 2CEB-2CF3 2CFD
+2D00-2D6F 2D7F-2DFF 2E2F 3005-3007 3021-302F 3031-3035 3038-303C 3041-309A 309D-309F 30A1-30FA 30FC-318E 3192-3195 31A0-31BF 31F0-31FF 3220-3229
+3248-324F 3251-325F 3280-3289 32B1-32BF 3400-4DBF 4E00-A48C A4D0-A4FD A500-A60C A610-A66F A674-A67D A67F-A6F1 A717-A71F A722-A788 A78B-A827 A82C-A835
+A840-A873 A880-A8C5 A8D0-A8F7 A8FB A8FD-A92D A930-A953 A960-A9C0 A9CF-A9D9 A9E0-AA59 AA60-AA76 AA7A-AADD AAE0-AAEF AAF2-AB5A AB5C-AB69 AB70-ABEA
+ABEC-FB28 FB2A-FBB1 FBD3-FD3D FD50-FDC7 FDF0-FDFB FE00-FE0F FE20-FE2F FE70-FEFC FF10-FF19 FF21-FF3A FF41-FF5A FF66-FFDC 10000-100FA 10107-10133
+10140-10178 1018A-1018B 101FD-1039D 103A0-103CF 103D1-10563 10570-10855 10858-10876 10879-1091B 10920-10939 10980-10A48 10A60-10A7E 10A80-10AC7
+10AC9-10AEF 10B00-10B35 10B40-10B91 10BA9-10EAC 10EB0-10F54 10F70-10F85 10FB0-11046 11052-110BA 110C2 110D0-1113F 11144-11173 11176-111C4 111C9-111CC
+111CE-111DA 111DC 111E1-11237 1123E-112A8 112B0-1144A 11450-11459 1145E-114C5 114C7-115C0 115D8-11640 11644-11659 11680-116B8 116C0-1173B 11740-1183A
+118A0-11943 11950-119E1 119E3-11A3E 11A47-11A99 11A9D 11AB0-11AF8 11C00-11C40 11C50-11C6C 11C72-11EF6 11F00-11F42 11F50-11FD4 12000-1246E 12480-12FF0
+13000-1342F 13440-16A69 16A70-16AF4 16B00-16B36 16B40-16B43 16B50-16E96 16F00-16FE1 16FE3-1BC99 1BC9D-1BC9E 1CF00-1CF46 1D165-1D169 1D16D-1D172
+1D17B-1D182 1D185-1D18B 1D1AA-1D1AD 1D242-1D244 1D2C0-1D2F3 1D360-1D6C0 1D6C2-1D6DA 1D6DC-1D6FA 1D6FC-1D714 1D716-1D734 1D736-1D74E 1D750-1D76E
+1D770-1D788 1D78A-1D7A8 1D7AA-1D7C2 1D7C4-1D7FF 1DA00-1DA36 1DA3B-1DA6C 1DA75 1DA84 1DA9B-1E14E 1E290-1E2F9 1E4D0-1E959 1EC71-1ECAB 1ECAD-1ECAF
+1ECB1-1ED2D 1ED2F-1EEBB 1F100-1F10C 1FBF0-323AF E0100-E01EF
+""")
+fn _ranges(text: str) -> List[(int, int)]:
+    let hex = (s: str) => int.parse_base(s, 16).unwrap()
+    text.words().map(w => if let Some((a, b)) = w.split_once('-'): (hex(a), hex(b)) else: (hex(w), hex(w))).collect()
+
+## Expands the syntax tree into instructions. back: for matching from right to left, in reverse order and without recording groups
+## zh: 把语法树展开成指令。back：从右往左匹配用，次序相反，也不记分组
+fn _emit(n: _Node, back: bool, mut p: List[_Inst]) -> ()!:
+    if p.len() > 20000: raise tr("the regular expression is too large", "正则表达式太大了")
+    match n:
+        case Empty: pass
+        case Lit(c): p.push(_Inst.Char(c))
+        case Any(nl): p.push(_Inst.Any(nl))
+        case Set(k): p.push(_Inst.Set(k.copy()))
+        case At(k): p.push(_Inst.At(k))
+        case Seq(xs):
+            for i in 0..xs.len(): _emit(xs[if back: xs.len() - 1 - i else: i], back, mut p)?
+        case Group(x, n):
+            if not back: p.push(_Inst.Save(n * 2))
+            _emit(x, back, mut p)?
+            if not back: p.push(_Inst.Save(n * 2 + 1))
+        case Alt(xs):
+            var ends: List[int] = []
+            for i, x in xs.iter().enumerate():
+                if i + 1 == xs.len():
+                    _emit(x, back, mut p)?
+                    break
+                let at = p.len()
+                p.push(_Inst.Done)
+                _emit(x, back, mut p)?
+                ends.push(p.len())
+                p.push(_Inst.Done)
+                p[at] = _Inst.Split(at + 1, p.len(), 0)
+            for e in ends: p[e] = _Inst.Jump(p.len())
+        case Repeat(x, lo, hi, greedy):
+            var at = p.len()
+            for _ in 0..lo:
+                at = p.len()
+                _emit(x, back, mut p)?
+            let split = (a: int, b: int) => if greedy: _Inst.Split(a, b, 0) else: _Inst.Split(b, a, 0)
+            if hi < 0:
+                # 每一遍的末尾决定要不要再来一遍；可以一遍也没有的，开头还要决定一次
+                if lo == 0:
+                    p.push(_Inst.Done)
+                    _emit(x, back, mut p)?
+                    at += 1
+                    p[at - 1] = split(at, p.len() + 1)
+                p.push(split(at, p.len() + 1))
+            else:
+                var ats: List[int] = []
+                for _ in lo..hi:
+                    ats.push(p.len())
+                    p.push(_Inst.Done)
+                    _emit(x, back, mut p)?
+                for a in ats: p[a] = split(a + 1, p.len())
+
+# ---------------------------------------------------------------- 字符
+
+## The character at byte position i, and how many bytes it takes
+## zh: 从字节位置 i 开始的字符，和它占的字节数
+fn _decode(s: str, i: int) -> (int, int):
+    let b = int(s[i])
+    if b < 0x80: return (b, 1)
+    let more = (k: int) => int(s[i + k]) & 0x3F
+    if b < 0xE0: return ((b & 0x1F) << 6 | more(1), 2)
+    if b < 0xF0: return ((b & 0x0F) << 12 | more(1) << 6 | more(2), 3)
+    ((b & 0x07) << 18 | more(1) << 12 | more(2) << 6 | more(3), 4)
+## The character that ends right before byte position i
+## zh: 在字节位置 i 之前结束的字符
+fn _decode_back(s: str, i: int) -> (int, int):
+    var j = i - 1
+    while int(s[j]) & 0xC0 == 0x80: j -= 1
+    (_decode(s, j).0, i - j)
+
+## Whether a position assertion holds. It only cares what kind of character is on either side: 0 none, 1 line break, 2 word (`\w`), 3 other
+## zh: 位置断言是否成立。它只关心两边的字符属于哪一种：0 没有字符，1 换行，2 词（`\w`），3 其他
+fn _holds(at: int, left: int, right: int) -> bool:
+    match at:
+        case 0: left == 0
+        case 1: right == 0
+        case 2: (left == 2) != (right == 2)
+        case 3: (left == 2) == (right == 2)
+        case 4: left < 2
+        case _: right < 2
+
+## Characters the pattern cannot tell apart form one class; the automaton looks up classes, so its table stays small
+## zh: 表达式区分不了的字符归为一类；自动机按类查表，所以表很小
+struct _Alphabet:
+    width: int  # 有多少类，再加上“文本到头了”
+    ascii: List[int]  # 前 128 个字符各属于哪一类
+    ## One page per 256 characters: the class when the whole page has the same one, otherwise -1 minus the start of the page in blocks
+    ## zh: 每 256 个字符一页：整页同属一类时是类的编号，否则是 -1 减去这一页在 blocks 里的起点
+    pages: List[int]
+    blocks: List[int]
+    cuts: List[int]  # 各段的起点，从小到大，和它们属于哪一类；0x10000 以上的字符在这里查
+    classes: List[int]
+    kinds: List[int]  # 各类字符在位置断言眼里属于哪一种，末尾是“没有字符”；没有断言时是空的
+    fn new(prog: List[_Inst]) -> Self:
+        # 表达式里出现过的字符集；相同的只看一次
+        var sets: Set[List[(int, int)]] = {}
+        var looks = false
+        for x in prog:
+            match x:
+                case Char(c): _ = sets.add([(c, c)])
+                case Any(newline): if not newline: _ = sets.add([(10, 10)])
+                case Set(k): _ = sets.add(k.ranges.copy())
+                case At(_): looks = true
+                case _: pass
+        if looks:
+            _ = sets.add([(10, 10)])
+            _ = sets.add(_WORD.copy())
+        var cuts = [0]
+        for k in sets: for a, b in k: cuts.extend([a, b + 1].into_iter())
+        cuts.sort()
+        cuts.dedup()
+        # 开始时大家都是一类；每个字符集把跨在它边上的类分成两类
+        var classes = [0] * cuts.len()
+        var count = 1
+        for k in sets:
+            var moved: Map[int, int] = {}
+            for a, b in k:
+                var i = cuts.lower_bound(a)
+                while i < cuts.len() and cuts[i] <= b:
+                    let to = moved.entry(classes[i], count)
+                    if to == count: count += 1
+                    classes[i] = to
+                    i += 1
+        # 有的类已经空了，重新编号
+        var names: Map[int, int] = {}
+        for k in mut classes:
+            let n = names.len()
+            k = names.entry(k, n)
+        var kinds = [3] * names.len()
+        for i, c in cuts.enumerate(): if c == 10: kinds[classes[i]] = 1 elif looks and _within(c, _WORD): kinds[classes[i]] = 2
+        kinds.push(0)
+        var r = Self(names.len() + 1, [], [], [], cuts, classes, if looks: kinds else: [])
+        r.ascii = [r.search(c) for c in 0..128]
+        for p in 0..256:
+            let (lo, hi) = (r.segment(p << 8), r.segment(p << 8 | 255))
+            if r.classes[lo..hi + 1].iter().all(k => k == r.classes[lo]):
+                r.pages.push(r.classes[lo])
+                continue
+            r.pages.push(-1 - r.blocks.len())
+            var at = lo
+            for c in p << 8..(p + 1) << 8:
+                while at < hi and r.cuts[at + 1] <= c: at += 1
+                r.blocks.push(r.classes[at])
+        r
+    fn segment(self, c: int) -> int: self.cuts.lower_bound(c + 1) - 1
+    fn search(self, c: int) -> int: self.classes[self.segment(c)]
+    fn of(self, c: int) -> int:
+        if c >= 0x10000: return self.search(c)
+        let k = self.pages[c >> 8]
+        if k >= 0: k else: self.blocks[-1 - k + (c & 255)]
+    ## The kind of the character before and after byte position i
+    ## zh: 字节位置 i 的前面、后面是哪一种字符
+    fn before(self, s: str, i: int) -> int: if i > 0 and not self.kinds.is_empty(): self.kinds[self.of(_decode_back(s, i).0)] else: 0
+    fn after(self, s: str, i: int) -> int: if i < s.len() and not self.kinds.is_empty(): self.kinds[self.of(_decode(s, i).0)] else: 0
+
+# ---------------------------------------------------------------- 找出匹配的范围
+
+## A deterministic automaton: a state is a set of threads advancing together (instruction positions, preferred ones first).
+## States are built the first time they are reached; from then on each character is a single table lookup.
+## zh: 确定性自动机：一个状态是一组同时推进的线程（指令位置，优先的在前）。
+## 状态在第一次走到时才构造，之后每个字符只查一次表。
+struct _Dfa:
+    back: bool
+    head: int  # 从哪条指令开始
+    idle: int  # 只剩这条指令时，没有正在尝试的匹配；-1 表示不用关心
+    width: int
+    ## The transition table: one row per state, one cell per class of characters; the number of a state is the start of its row.
+    ## A cell holds target * 4 + whether it is idle * 2 + whether it had already matched before the step; -1 means not computed yet
+    ## zh: 转移表，每个状态一行，每类字符一格；状态的编号就是它那一行的起点。
+    ## 格子里是：去处 * 4 + 是否空闲 * 2 + 走之前是否已经匹配；-1 是还没有算过
+    next: List[i32]
+    pcs: List[int]
+    rows: List[int]  # 第几行的线程从 pcs 的哪里开始
+    index: Map[List[int], int]
+    heads: List[int]
+    resets: int  # 表满了清空过几次
+    gen: int
+    mark: List[int]
+    todo: List[int]
+    out: List[int]
+
+    fn new(prog: List[_Inst], width: int, back: bool, head: int, idle: int) -> Self:
+        var d = Self(back, head, idle, width, [], [], [], {}, [], 0, 0, [0] * prog.len(), [], [])
+        d.clear()
+        d
+    fn clear(mut self):
+        self.resets += 1
+        self.next.clear()
+        self.pcs.clear()
+        self.index.clear()
+        # 状态 0：没有线程，不会再匹配
+        self.next.resize(self.width, 0)
+        self.rows = [0, 0]
+        self.heads = [-1] * 4
+    ## The number of the state for the threads in out; kind is the kind of the character just passed
+    ## zh: 线程表在 out 里的状态的编号；kind 是刚走过的字符属于哪一种
+    fn state(mut self, kind: int) -> int:
+        if self.out.is_empty(): return 0
+        self.out.push(kind)
+        if let Some(i) = self.index.get(self.out): return i
+        if self.next.len() + self.pcs.len() > 1 << 20: self.clear()
+        let id = self.next.len()
+        self.pcs.extend_from(self.out)
+        self.rows.push(self.pcs.len())
+        self.next.resize(self.next.len() + self.width, -1)
+        self.index[self.out.copy()] = id
+        id
+    ## The state at the start; kind is the kind of the character on the other side
+    ## zh: 开始时的状态，kind 是起点另一侧的字符属于哪一种
+    fn begin(mut self, kind: int) -> int:
+        if self.heads[kind] >= 0: return self.heads[kind]
+        self.out.clear()
+        self.out.push(self.head)
+        let id = self.state(kind)
+        self.heads[kind] = id
+        id
+    ## State st meets the character c of class k (-1 means the end)
+    ## zh: 状态 st 遇到第 k 类字符 c（-1 表示到头了）
+    fn step(mut self, prog: List[_Inst], kinds: List[int], st: int, k: int, c: int) -> int:
+        let row = st // self.width
+        let (lo, hi) = (self.rows[row], self.rows[row + 1] - 1)
+        let (near, far) = (self.pcs[hi], if kinds.is_empty(): 0 else: kinds[k])
+        let (left, right) = if self.back: (far, near) else: (near, far)
+        self.gen += 1
+        self.out.clear()
+        var hit = false
+        for j in lo..hi:
+            self.todo.push(self.pcs[j])
+            while let Some(pc) = self.todo.pop():
+                if self.mark[pc] == self.gen: continue
+                self.mark[pc] = self.gen
+                match prog[pc]:
+                    case Jump(a): self.todo.push(a)
+                    case Split(a, b, _):
+                        self.todo.push(b)
+                        self.todo.push(a)
+                    case Save(_): self.todo.push(pc + 1)
+                    case At(q): if _holds(q, left, right): self.todo.push(pc + 1)
+                    case Done:
+                        hit = true
+                        # 往后找时，剩下的线程优先级更低，不必再看；往前找时要找最远的
+                        if not self.back: self.todo.clear()
+                    case x: if x.takes(c): self.out.push(pc + 1)
+            if hit and not self.back: break
+        let idle = self.out.len() == 1 and self.out[0] == self.idle
+        let resets = self.resets
+        let t = self.state(far) << 2 | (idle as int) << 1 | hit as int
+        # 清空过的话，st 已经不在表里了
+        if self.resets == resets: self.next[st + k] = t as i32
+        t
+
+    ## Searches forward from from and returns where the leftmost match ends, or -1. any: only whether there is one matters
+    ## zh: 从 from 往后找，返回最靠左的匹配在哪里结束，没有时返回 -1。any：只想知道有没有
+    fn forward(mut self, re: Regex, s: str, from: int, any: bool) -> int:
+        let end = self.width - 1
+        var i = from
+        var st = 0
+        var found = -1
+        let stop = if any: 3 else: 2
+        var skip = true
+        while true:
+            # 没有正在尝试的匹配：直接跳到下一处可能开始的地方
+            if skip:
+                if self.idle >= 0:
+                    i = re._prefix.find_in(s, i)
+                    if i < 0: break
+                st = self.begin(re._chars.before(s, i))
+            # 绝大多数时候只是查表：ASCII 字符，去处已知，也没有别的事
+            unsafe:
+                let (p, classes, table) = (s.ptr(), re._chars.ascii.ptr(), self.next.ptr())
+                while i < s.len():
+                    let b = (p + i).read()
+                    if b >= 128: break
+                    let t = (table + (st + (classes + int(b)).read())).read()
+                    if t < 4 or t & stop != 0: break
+                    if t & 1 != 0: found = i
+                    st = int(t >> 2)
+                    i += 1
+            var (c, w, k) = (-1, 0, end)
+            if i < s.len():
+                (c, w) = _decode(s, i)
+                k = if c < 128: re._chars.ascii[c] else: re._chars.of(c)
+            var t = self.next[st + k] as int
+            if t < 0: t = self.step(re._prog, re._chars.kinds, st, k, c)
+            if t & 1 == 1:
+                found = i
+                if any: break
+            st = t >> 2
+            if st == 0 or w == 0: break
+            i += w
+            skip = t & 2 == 2
+        found
+    ## A match ends at to: searches backward for the earliest place it can start, no earlier than from
+    ## zh: 匹配在 to 结束：往前找它最早能从哪里开始，不早于 from
+    fn backward(mut self, re: Regex, s: str, to: int, from: int) -> int:
+        let end = self.width - 1
+        var i = to
+        var st = self.begin(re._chars.after(s, i))
+        var found = -1
+        while true:
+            unsafe:
+                let (p, classes, table) = (s.ptr(), re._chars.ascii.ptr(), self.next.ptr())
+                while i > from:
+                    let b = (p + (i - 1)).read()
+                    if b >= 128: break
+                    let t = (table + (st + (classes + int(b)).read())).read()
+                    if t < 4: break
+                    if t & 1 != 0: found = i
+                    st = int(t >> 2)
+                    i -= 1
+            var (c, w, k) = (-1, 0, end)
+            if i > 0:
+                (c, w) = _decode_back(s, i)
+                k = if c < 128: re._chars.ascii[c] else: re._chars.of(c)
+            var t = self.next[st + k] as int
+            if t < 0: t = self.step(re._back, re._chars.kinds, st, k, c)
+            if t & 1 == 1: found = i
+            st = t >> 2
+            if st == 0 or i <= from: break
+            i -= w
+        found
+
+# ---------------------------------------------------------------- 求各个分组的位置
+
+## Data that changes during matching; put back after use for the next time
+## zh: 匹配时要修改的数据，用完放回去给下次用
+struct _Cache:
+    forward: _Dfa
+    backward: _Dfa
+    seen: List[u64]
+    todo: List[(int, int, int)]
+
+## A match is known to span from..to: backtracks in order of preference to find the groups.
+## Never takes the same (branch, position) twice, so it cannot suddenly become extremely slow
+## zh: 已知匹配在 from..to：按优先次序回溯，求各个分组的位置。
+## 走过的（分岔，位置）不走第二次，所以不会突然变得极慢
+fn _trace(re: Regex, s: str, from: int, to: int, mut m: _Cache) -> List[int]:
+    var caps = [-1] * (re._groups * 2 + 2)
+    (caps[0], caps[1]) = (from, to)
+    m.seen.clear()
+    m.seen.resize(((to - from + 1) * re._splits >> 6) + 1, 0)
+    # 退路：从某条指令、某段位置里最后的一处继续；或者（负数）恢复一个分组原来的位置
+    # 开头固定的部分一定匹配，从它后面开始
+    m.todo.clear()
+    let start = from + re._prefix.len()
+    m.todo.push((re._skip, start, start))
+    while let Some((at, lo, hi)) = m.todo.pop():
+        if at < 0:
+            caps[-at] = lo
+            continue
+        if hi > lo: m.todo.push((at, lo, hi - _decode_back(s, hi).1))
+        var (pc, i, last) = (at, hi, -1)
+        while true:
+            match re._prog[pc]:
+                case Jump(a): pc = a
+                case Split(a, b, n):
+                    let bit = (i - from) * re._splits + n
+                    let (word, mask) = (bit >> 6, 1_u64 << (bit & 63))
+                    if m.seen[word] & mask != 0: break
+                    m.seen[word] |= mask
+                    # `.*` 这样的循环每走一个字符就多一条退路，连续的合并成一段
+                    let top = m.todo.len() - 1
+                    if top >= 0 and m.todo[top].0 == b and m.todo[top].2 == last: m.todo[top].2 = i
+                    else: m.todo.push((b, i, i))
+                    pc = a
+                case Save(k):
+                    m.todo.push((-k, caps[k], 0))
+                    caps[k] = i
+                    pc += 1
+                case At(q):
+                    if not _holds(q, re._chars.before(s, i), re._chars.after(s, i)): break
+                    pc += 1
+                case Done:
+                    if i == to: return caps
+                    break
+                case x:
+                    if i >= to: break
+                    let (c, w) = _decode(s, i)
+                    if not x.takes(c): break
+                    last = i
+                    i += w
+                    pc += 1
+    caps
+
+# ---------------------------------------------------------------- 公开接口
+
+## A compiled regular expression; can be used repeatedly and by several threads at the same time
+## zh: 编译好的正则表达式，可以反复使用，也可以由多个线程同时使用
+struct Regex:
+    _prog: List[_Inst]
+    _back: List[_Inst]
+    _chars: _Alphabet
+    _splits: int
+    _groups: int
+    _names: Shared[Map[str, int]]
+    ## Every match starts with it, so it can be used to skip ahead quickly
+    ## zh: 匹配必然以它开头，可以用来快速跳过
+    _prefix: str
+    ## How many instructions _prefix takes
+    ## zh: _prefix 占几条指令
+    _skip: int
+    ## The whole pattern is just _prefix
+    ## zh: 整个表达式就是 _prefix
+    _literal: bool
+    _from_start: bool
+    _text: str
+    _spare: Mutex[List[_Cache]]
+
+    ## Compiles a pattern; an error when it is malformed
+    ## zh: 编译；写法有误时返回错误
+    fn new(pattern: str) -> Regex!:
+        var p = _Parser(pattern.chars().collect(), names={})
+        while p.at + 2 < p.s.len() and p.s[p.at] == '(' and p.s[p.at + 1] == '?' and p.s[p.at + 2] in ['i', 'm', 's']:
+            p.at += 2
+            while not p.eat(')'):
+                match p.peek():
+                    case 'i': p.fold = true
+                    case 'm': p.multi = true
+                    case 's': p.dot_all = true
+                    case _: return p.fail(tr("unknown flag", "未知的开关"))
+                p.at += 1
+        let n = p.alt()?
+        if p.at < p.s.len(): return p.fail(tr("unmatched `)`", "多余的 `)`"))
+        var (prog, back): (List[_Inst], List[_Inst]) = ([], [])
+        _emit(n, false, mut prog)?
+        _emit(n, true, mut back)?
+        prog.push(_Inst.Done)
+        back.push(_Inst.Done)
+        var pre = str.new()
+        var chars = 0
+        for x in prog:
+            match x:
+                case Char(c): pre.push(char(c))
+                case _: break
+            chars += 1
+        let at_start = match prog[0]:
+            case At(k): k == 0
+            case _: false
+        var splits = 0
+        for x in mut prog:
+            if let Split(_, _, n) = mut x:
+                n = splits
+                splits += 1
+        let literal = chars + 1 == prog.len()
+        # 往后找时从最后一条指令开始：先试着从当前位置匹配，不行就跳过一个字符再试
+        let loop = prog.len()
+        prog.extend([_Inst.Split(0, loop + 1, 0), _Inst.Any(true), _Inst.Jump(loop)].into_iter())
+        let alphabet = _Alphabet.new(prog)
+        Ok(Self(prog, back, alphabet, splits, p.groups, Shared(p.names), pre, chars, literal, at_start, pattern.copy(), Mutex([])))
+    ## Takes a set of matching data, to be returned after use. Creates one when none is idle, so several threads can match at the same time
+    ## zh: 取一份匹配用的数据，用完还回去。没有闲着的就新建，所以几个线程可以同时匹配
+    fn _take(self) -> _Cache:
+        if let Some(m) = self._spare.lock().pop(): return m
+        let width = self._chars.width
+        let head = if self._from_start: 0 else: self._prog.len() - 1
+        let idle = if self._from_start or self._prefix.is_empty(): -1 else: head
+        _Cache(_Dfa.new(self._prog, width, false, head, idle), _Dfa.new(self._back, width, true, 0, -1), [], [])
+    fn _give(self, own m: _Cache): self._spare.lock().push(m)
+    ## The range of the leftmost match from from on
+    ## zh: 从 from 开始最靠左的匹配的范围
+    fn _range(self, s: str, from: int, mut m: _Cache) -> (int, int)?:
+        if self._literal:
+            let i = self._prefix.find_in(s, from)
+            return if i < 0: None else: Some((i, i + self._prefix.len()))
+        if self._from_start and from > 0: return None
+        let end = m.forward.forward(self, s, from, false)
+        if end < 0: None else: Some((m.backward.backward(self, s, end, from), end))
+    fn _match(self, s: str, from: int, to: int, mut m: _Cache) -> ref(s) Match:
+        Match(s, from, to, if self._groups == 0: [] else: _trace(self, s, from, to, mut m), self._names)
+    ## Whether any part of the text matches
+    ## zh: 文本里有没有匹配的部分
+    fn is_match(self, s: str) -> bool:
+        if self._literal: return self._prefix.find_in(s, 0) >= 0
+        var m = self._take()
+        let found = m.forward.forward(self, s, 0, true) >= 0
+        self._give(m)
+        found
+    ## Whether the whole text matches
+    ## zh: 整段文本是否匹配
+    fn full_match(self, s: str) -> ref(s) Match?:
+        var m = self._take()
+        let r = if m.backward.backward(self, s, s.len(), 0) == 0: Some(self._match(s, 0, s.len(), mut m)) else: None
+        self._give(m)
+        r
+    ## The leftmost match
+    ## zh: 最靠左的匹配
+    fn find(self, s: str) -> ref(s) Match?:
+        var m = self._take()
+        let r = if let Some((a, b)) = self._range(s, 0, mut m): Some(self._match(s, a, b, mut m)) else: None
+        self._give(m)
+        r
+    ## All matches that do not overlap. After an empty match, the search continues at the next character
+    ## zh: 全部互不重叠的匹配。遇到空的匹配，从下一个字符继续找
+    fn find_all(self, s: str) -> ref(s) List[Match]:
+        var out: List[Match] = []
+        var m = self._take()
+        var at = 0
+        while at <= s.len():
+            let Some((a, b)) = self._range(s, at, mut m) else: break
+            out.push(self._match(s, a, b, mut m))
+            at = if b > a: b elif b < s.len(): b + _decode(s, b).1 else: b + 1
+        self._give(m)
+        out
+    ## Replaces every match. In `with`, `$1` and `${name}` stand for groups and `$$` for a dollar sign
+    ## zh: 替换全部匹配。`with` 里 `$1`、`${名字}` 代表分组，`$$` 是美元符号
+    fn replace(self, s: str, with: str) -> str: self.replace_with(s, m => m.expand(with))
+    ## A closure computes the replacement for each match
+    ## zh: 用闭包计算每处替换成什么
+    fn replace_with(self, s: str, f: fn(Match) -> str) -> str:
+        var out = str.new()
+        var at = 0
+        for m in self.find_all(s):
+            out += s[at..m.start]
+            out += f(m)
+            at = m.end
+        out += s[at..]
+        out
+    ## Splits at the matches
+    ## zh: 以匹配的部分为分隔符拆开
+    fn split(self, s: str) -> List[str]:
+        var out: List[str] = []
+        var at = 0
+        for m in self.find_all(s):
+            if m.end == 0 or m.start == m.end and m.start == s.len(): continue
+            out.push(s[at..m.start].copy())
+            at = m.end
+        out.push(s[at..].copy())
+        out
+impl Show for Regex:
+    fn show(self, mut f: Formatter): f.write(self._text)
+impl Eq for Regex:
+    fn eq(self, other: Self) -> bool: self._text == other._text
+impl Copy for Regex:
+    fn copy(self) -> Self: Self(self._prog.copy(), self._back.copy(), self._chars.copy(), self._splits, self._groups, self._names.copy(), self._prefix.copy(), self._skip, self._literal, self._from_start, self._text.copy(), Mutex([]))
+
+## A match
+## zh: 一处匹配
+struct Match:
+    _s: ref str
+    start: int
+    end: int
+    _caps: List[int]
+    _names: Shared[Map[str, int]]
+    fn new(s: str, start: int, end: int, own caps: List[int], names: Shared[Map[str, int]]) -> ref(s) Self: Self(s, start, end, caps, names.copy())
+    ## The matched text
+    ## zh: 匹配到的文本
+    fn text(self) -> ref(self._s) str: self._s[self.start..self.end]
+    ## Group n; None when it did not take part in the match
+    ## zh: 第 n 个分组；没有参与匹配时为 None
+    fn group(self, n: int) -> ref(self._s) str?:
+        if n == 0: return Some(self.text())
+        if n * 2 + 1 >= self._caps.len() or self._caps[n * 2] < 0 or self._caps[n * 2 + 1] < 0: return None
+        Some(ref self._s[self._caps[n * 2]..self._caps[n * 2 + 1]])
+    ## A group by its name
+    ## zh: 按名字取分组
+    fn name(self, n: str) -> ref(self._s) str?: if let Some(i) = self._names.get(n): self.group(i) else: None
+    ## Expands `$1` and `${name}`
+    ## zh: 展开 `$1`、`${name}`
+    fn expand(self, t: str) -> str:
+        var out = str.new()
+        var i = 0
+        while i < t.len():
+            let Some(d) = t[i..].find("$") else: break
+            out += t[i..i + d]
+            i += d + 1
+            if i < t.len() and t[i] == '$':
+                out += "$"
+                i += 1
+                continue
+            let brace = i < t.len() and t[i] == '{'
+            if brace: i += 1
+            var j = i
+            while j < t.len() and (if brace: t[j] != '}' else: t[j] >= '0' and t[j] <= '9'): j += 1
+            let key = t[i..j]
+            let g = if let Ok(n) = int.parse(key): self.group(n) else: self.name(key)
+            out += g ?? ""
+            i = if brace: j + 1 else: j
+        if i < t.len(): out += t[i..]
+        out
+impl Show for Match:
+    fn show(self, mut f: Formatter): self.text().show(mut f)

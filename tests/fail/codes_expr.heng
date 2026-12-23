@@ -1,0 +1,86 @@
+# 表达式和语句里的类型错误
+struct P:
+    x: int
+    fn origin() -> P: P(0)
+enum Shape2:
+    Dot
+    Circle(r: float)
+    Rect(w: float, h: float)
+struct E1
+struct E2
+fn first_err() -> int!E1: Err(E1())
+fn look(x: str): pass
+fn take(own x: str): pass
+unsafe fn danger() -> int: 1
+
+fn no_result(x: bool) -> int:
+    if x: return 1  # error: E0308
+fn no_tail(x: int) -> int:
+    let y = x + 1  # error: E0300
+fn out_of_range():
+    let a: u8 = 300  # error: E0302
+fn refutable(o: int?):
+    let Some(x) = o  # error: E0304
+    print(x)
+fn branches(c: bool):
+    let a = if c: 1 else: "a"  # error: E0308
+fn alias():
+    var xs = [1]
+    var r = mut xs  # error: E0311
+    r.push(1)
+fn float_range(): for i in 1.0..2.0: print(i)  # error: E0314
+fn int_divide():
+    var n = 4
+    n /= 2  # error: E0316
+fn open_range(): for i in 1..: print(i)  # error: E0319
+fn never_missing(x: int): print(x ?? 2)  # error: E0320
+fn returns_value(): return 1  # error: E0321
+fn returns_nothing() -> int: return  # error: E0321
+fn cannot_fail(): raise "x"  # error: E0322
+fn outside_loop(): break  # error: E0323
+fn types_as_values():
+    let a = int  # error: E0324
+    let b = P  # error: E0324
+fn other_error() -> int!E2: Ok(first_err()?)  # error: E0325
+fn type_args(xs: List[int]):
+    print(look[int]("a"), List[1].new())  # error: E0233, E0326
+fn variant_without_data(): print([Shape2.Circle])  # error: E0328
+fn not_values():
+    let d = danger  # error: E0329
+    let p = print  # error: E0329
+fn two_indices(xs: List[int]): print(xs[1, 2])  # error: E0331
+fn through_value(p: P): print(p.origin())  # error: E0334
+fn arguments(p: P):
+    print(P(x=1, x=2))  # error: E0335
+    look(y="a")  # error: E0335
+    look(x="a", "b")  # error: E0335
+    let f = (n: int) => n
+    f(n=1)  # error: E0335
+    print("a", stop=1)  # error: E0335
+struct Made:
+    xs: List[int]
+    n: int
+    fn new(n: int) -> Self: Made([], n)  # error: E0358
+fn take_apart(ps: List[(int, str)]) -> List[str]: ps.into_iter().map((_, own s) => s).collect()  # error: E0336
+fn modes():
+    var s = "a".copy()
+    look(mut s)  # error: E0338
+    look(own s)  # error: E0338
+fn call_number(): print(1 (2))  # error: E0339
+fn wrong_constructor(): print(Shape2(1))  # error: E0341
+fn bits(x: float): print(x & 1.0, ~x)  # error: E0342, E0342
+fn negative(x: u8, s: str): print(-x, -s)  # error: E0343, E0343
+fn parts():
+    let (a, b, c) = (1, 2)  # error: E0351
+    print(a, b, c)
+fn alternatives(o: int?) -> int:
+    match o:
+        case Some(x) | None: 1  # error: E0352
+fn same_names(r: int!str) -> str:
+    match r:
+        case Ok(x) | Err(x): "a"  # error: E0306
+fn fields(s: Shape2) -> int:
+    match s:
+        case Circle: 1  # error: E0355
+        case Rect(w): 2  # error: E0355
+        case Dot: 3

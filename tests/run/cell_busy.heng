@@ -1,0 +1,14 @@
+# 正在复制 `Cell` 里的内容时，用户写的 `copy` 又去换掉它：必须停下来，不能读到已经释放的内存
+struct E:
+    name: str
+    back: Shared[Cell[E?]]?
+impl Copy for E:
+    fn copy(self) -> Self:
+        if let Some(b) = self.back: b.set(None)
+        E(self.name.copy(), None)
+fn main():
+    let c = Shared(Cell[E?](None))
+    c.set(Some(E("x".repeat(40), Some(c.copy()))))
+    print("开始")
+    let v: E? = c.get()
+    if let Some(e) = v: print(e.name)

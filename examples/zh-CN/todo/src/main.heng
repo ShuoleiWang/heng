@@ -1,0 +1,49 @@
+# 命令行待办清单。
+#   heng run -- add 写文档 --priority 高 --tag 工作
+#   heng run -- list
+#   heng run -- done 1
+import std.args
+import std.os
+from store import Store, Priority
+
+fn show(s: Store, all: bool):
+    var n = 0
+    for t in s.sorted():
+        if t.done and not all: continue
+        let mark = if t.done: "✓" else: " "
+        let level = match t.priority:
+            case High: "!"
+            case Normal: " "
+            case Low: "·"
+        let tags = t.tags.iter().map(x => f" #{x}").join("")
+        print(f"[{mark}] {t.id:>3} {level} {t.title}{tags}")
+        n += 1
+    if n == 0: print("没有待办事项")
+
+fn main() -> ()!:
+    let a = args.Spec("todo", "命令行待办清单")
+        .option("file", "f", "清单文件", "todo.json")
+        .option("priority", "p", "优先级：低 / 中 / 高", "中")
+        .option("tag", "t", "标签，用逗号分开多个", "")
+        .flag("all", "a", "连同已完成的一起列出")
+        .positional("command", "add 标题 | done 编号 | remove 编号 | list", "list")
+        .rest("args", "命令的参数")
+        .parse()
+    let file = a.get("file")
+    var s = Store.load(file)?
+    let first = () => a.rest().get(0) ?? raise "这个命令还需要一个参数"
+    match a.get("command"):
+        case "list": show(s, a.flag("all"))
+        case "add":
+            let tags = a.get("tag").split(",").filter(t => t != "").map(t => t.copy()).collect()
+            let id = s.add(a.rest().join(" "), Priority.parse(a.get("priority"))?, tags)
+            s.save(file)?
+            print(f"已添加第 {id} 项")
+        case "done":
+            s.finish(int.parse(first()?)?)?
+            s.save(file)?
+        case "remove":
+            let t = s.remove(int.parse(first()?)?)?
+            s.save(file)?
+            print(f"已删除：{t.title}")
+        case other: raise f"不认识的命令 `{other}`，用 --help 查看用法"

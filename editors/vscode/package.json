@@ -1,0 +1,145 @@
+{
+  "name": "heng-lang",
+  "displayName": "Heng 衡",
+  "description": "%description%",
+  "version": "0.1.0",
+  "publisher": "heng",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/ShuoleiWang/heng.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.91.0" },
+  "categories": ["Programming Languages", "Debuggers", "Formatters", "Snippets"],
+  "keywords": ["heng", "衡"],
+  "icon": "images/heng.png",
+  "main": "./dist/extension.js",
+  "activationEvents": ["workspaceContains:heng.toml", "workspaceContains:*/heng.toml", "onDebugResolve:heng"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "heng",
+        "aliases": ["Heng", "衡"],
+        "extensions": [".heng"],
+        "firstLine": "^#!.*\\bheng\\b",
+        "configuration": "./language-configuration.json",
+        "icon": { "light": "./images/heng.svg", "dark": "./images/heng.svg" }
+      }
+    ],
+    "grammars": [
+      { "language": "heng", "scopeName": "source.heng", "path": "./syntaxes/heng.tmLanguage.json" },
+      { "scopeName": "markdown.heng.codeblock", "path": "./syntaxes/markdown.json", "injectTo": ["text.html.markdown"], "embeddedLanguages": { "meta.embedded.block.heng": "heng" } }
+    ],
+    "semanticTokenModifiers": [{ "id": "mutable", "description": "%token.mutable%" }],
+    "semanticTokenScopes": [
+      {
+        "language": "heng",
+        "scopes": {
+          "variable.mutable": ["variable.other.readwrite.mutable.heng"],
+          "typeParameter": ["entity.name.type.parameter.heng"],
+          "type.defaultLibrary": ["support.type.primitive.heng", "entity.name.type.heng"],
+          "function.defaultLibrary": ["support.function.heng", "entity.name.function.heng"]
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "[heng]": {
+        "editor.unicodeHighlight.includeStrings": false,
+        "editor.unicodeHighlight.includeComments": false,
+        "editor.formatOnSave": true,
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.semanticHighlighting.enabled": true,
+        "editor.wordBasedSuggestions": "off"
+      },
+      "editor.semanticTokenColorCustomizations": { "rules": { "*.mutable:heng": { "underline": true } } }
+    },
+    "breakpoints": [{ "language": "heng" }],
+    "debuggers": [
+      {
+        "type": "heng",
+        "label": "%name%",
+        "languages": ["heng"],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": { "type": "string", "description": "%launch.program%", "default": "${file}" },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "%launch.args%", "default": [] },
+              "cwd": { "type": "string", "description": "%launch.cwd%", "default": "${workspaceFolder}" },
+              "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "%launch.env%" },
+              "input": { "type": "string", "description": "%launch.input%" },
+              "stopOnEntry": { "type": "boolean", "description": "%launch.stopOnEntry%", "default": false },
+              "test": { "type": "string", "description": "%launch.test%" }
+            }
+          }
+        },
+        "initialConfigurations": [{ "type": "heng", "request": "launch", "name": "%config.current%", "program": "${file}" }],
+        "configurationSnippets": [
+          { "label": "%snippet.program%", "description": "%snippet.program.description%", "body": { "type": "heng", "request": "launch", "name": "${1:Debug}", "program": "^\"\\${workspaceFolder}\"" } },
+          { "label": "%snippet.test%", "description": "%snippet.test.description%", "body": { "type": "heng", "request": "launch", "name": "${1:Debug test}", "program": "^\"\\${workspaceFolder}\"", "test": "${2:name}" } }
+        ]
+      }
+    ],
+    "commands": [
+      { "command": "heng.run", "title": "%command.run%", "category": "%name%", "icon": "$(play)" },
+      { "command": "heng.debug", "title": "%command.debug%", "category": "%name%", "icon": "$(debug-alt)" },
+      { "command": "heng.test", "title": "%command.test%", "category": "%name%", "icon": "$(beaker)" },
+      { "command": "heng.restart", "title": "%command.restart%", "category": "%name%" },
+      { "command": "heng.new", "title": "%command.new%", "category": "%name%" }
+    ],
+    "menus": {
+      "editor/title/run": [
+        { "command": "heng.run", "when": "resourceLangId == heng", "group": "navigation@1" },
+        { "command": "heng.debug", "when": "resourceLangId == heng", "group": "navigation@2" }
+      ],
+      "commandPalette": [
+        { "command": "heng.run", "when": "editorLangId == heng" },
+        { "command": "heng.debug", "when": "editorLangId == heng" }
+      ]
+    },
+    "snippets": [{ "language": "heng", "path": "./snippets.json" }],
+    "problemMatchers": [
+      {
+        "name": "heng",
+        "owner": "heng",
+        "source": "heng",
+        "fileLocation": ["autoDetect", "${workspaceFolder}"],
+        "pattern": [
+          { "regexp": "^(错误|警告|error|warning)\\[(\\w+)\\][:：] ?(.*)$", "severity": 1, "code": 2, "message": 3 },
+          { "regexp": "^\\s*--> (.+):(\\d+):(\\d+)$", "file": 1, "line": 2, "column": 3 }
+        ]
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "heng",
+        "required": ["command"],
+        "properties": {
+          "command": { "type": "string", "enum": ["run", "build", "check", "test", "fmt"], "description": "%task.command%" },
+          "args": { "type": "array", "items": { "type": "string" }, "description": "%task.args%" }
+        }
+      }
+    ],
+    "configuration": {
+      "title": "%name%",
+      "properties": {
+        "heng.path": { "type": "string", "default": "heng", "scope": "machine-overridable", "markdownDescription": "%setting.path%" },
+        "heng.language": { "type": "string", "enum": ["auto", "zh", "en"], "enumDescriptions": ["%setting.language.auto%", "中文", "English"], "default": "auto", "description": "%setting.language%" },
+        "heng.inlayHints.types": { "type": "boolean", "default": true, "description": "%setting.hints.types%" },
+        "heng.inlayHints.moves": { "type": "boolean", "default": true, "markdownDescription": "%setting.hints.moves%" },
+        "heng.inlayHints.parameters": { "type": "boolean", "default": true, "description": "%setting.hints.parameters%" },
+        "heng.release": { "type": "boolean", "default": false, "markdownDescription": "%setting.release%" },
+        "heng.trace.server": { "type": "string", "enum": ["off", "messages", "verbose"], "default": "off", "description": "%setting.trace%" }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.js --bundle --platform=node --target=node20 --format=cjs --external:vscode --minify --outfile=dist/extension.js",
+    "test": "node test/grammar.js",
+    "package": "npm run build && vsce package --no-dependencies --skip-license --allow-missing-repository -o heng-lang.vsix"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.25.0",
+    "vscode-languageclient": "^9.0.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.1.0"
+  }
+}

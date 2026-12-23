@@ -1,0 +1,18 @@
+fn fib(n: int) -> int: if n < 2: n else: fib(n - 1) + fib(n - 2)
+
+test "fib":
+    assert fib(10) == 55
+    assert fib(1) == 1
+
+test "失败的断言":
+    let xs = [1, 2]
+    assert xs.len() == 3, "长度不对"
+
+test "panic 会被隔离":
+    let xs = [1]
+    let i = xs.len() + 4
+    print(xs[i])
+
+test "错误":
+    let n = int.parse("12x")?
+    print(n)

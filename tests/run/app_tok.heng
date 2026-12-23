@@ -1,0 +1,90 @@
+# 视图上的词法分析器 + 递归下降 + 求值 + 变量表
+enum Tok:
+    Num(v: float)
+    Id(s: ref str)
+    Sym(c: char)
+    End
+struct Lexer:
+    src: ref str
+    pos: int
+    fn peek(self) -> char?: self.src[self.pos..].chars().next()
+    fn take(mut self, ok: fn(char) -> bool) -> ref(self.src) str:
+        let start = self.pos
+        while let Some(c) = self.peek():
+            if not ok(c): break
+            self.pos += c.len_utf8()
+        self.src[start..self.pos]
+    fn next(mut self) -> Tok!:
+        self.take(c => c.is_space())
+        let Some(c) = self.peek() else: return Ok(Tok.End)
+        if c.is_digit(): return Ok(Tok.Num(float.parse(self.take(c => c.is_digit() or c == '.'))?))
+        if c.is_alpha() or c == '_': return Ok(Tok.Id(self.take(c => c.is_alnum() or c == '_')))
+        self.pos += c.len_utf8()
+        if c in "+-*/()=^": Ok(Tok.Sym(c)) else: raise f"第 {self.pos} 个字节：不认识 {c}"
+struct Calc:
+    lex: Lexer
+    cur: Tok
+    vars: mut Map[str, float]
+    fn step(mut self) -> ()!:
+        self.cur = self.lex.next()?
+        Ok(())
+    fn is(self, c: char) -> bool: self.cur == Tok.Sym(c)
+    fn expr(mut self) -> float!:
+        var a = self.term()?
+        while true:
+            if self.is('+'):
+                self.step()?
+                a += self.term()?
+            elif self.is('-'):
+                self.step()?
+                a -= self.term()?
+            else: return Ok(a)
+    fn term(mut self) -> float!:
+        var a = self.atom()?
+        while true:
+            if self.is('*'):
+                self.step()?
+                a *= self.atom()?
+            elif self.is('/'):
+                self.step()?
+                let b = self.atom()?
+                if b == 0.0: raise "除以零"
+                a /= b
+            else: return Ok(a)
+    fn atom(mut self) -> float!:
+        match self.cur:
+            case Num(v):
+                self.step()?
+                Ok(v)
+            case Id(s):
+                let name = s.copy()
+                self.step()?
+                if self.is('='):
+                    self.step()?
+                    let v = self.expr()?
+                    self.vars[name] = v
+                    return Ok(v)
+                self.vars.get(name).ok_or(f"没有变量 {name}")
+            case Sym('('):
+                self.step()?
+                let v = self.expr()?
+                if not self.is(')'): raise "缺少 )"
+                self.step()?
+                Ok(v)
+            case Sym('-'):
+                self.step()?
+                Ok(-self.atom()?)
+            case t: raise f"意外的 {t}"
+fn eval(src: str, mut vars: Map[str, float]) -> float!:
+    var c = Calc(Lexer(ref src, 0), Tok.End, mut vars)
+    c.step()?
+    let v = c.expr()?
+    if c.cur != Tok.End: raise f"多余的 {c.cur}"
+    Ok(v)
+fn main():
+    var vars: Map[str, float] = {"pi": 3.14}
+    for s in ["1 + 2 * 3", "r = 2", "pi * r * r", "(1 + 2", "4 / (2 - 2)", "x + 1", "2 $ 3", "-(3 - 5) * 2"]:
+        match eval(s, mut vars):
+            case Ok(v): print(f"{s} = {v}")
+            case Err(e): print(f"{s} → {e}")
+    print(vars)

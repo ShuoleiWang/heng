@@ -1,0 +1,90 @@
+# 闭包借出自己的参数，而收下它的一方不知道结果是借来的
+
+struct H51[T, U]:
+    f: fn(T) -> U
+    fn run(self, t: T) -> U: (self.f)(t)
+struct User51:
+    name: str
+fn main51():
+    let h = H51[User51, ref str](x => ref x.name)  # error: E0408
+    var r = ref "无"
+    if true:
+        let u = User51("x".repeat(30))
+        r = h.run(u)
+    print(r)
+
+struct User52:
+    name: str
+fn each52[T, U](fs: List[fn(T) -> U], t: T) -> List[U]:
+    var out: List[U] = []
+    for f in fs: out.push(f(t))
+    out
+fn main52():
+    let fs: List[fn(User52) -> ref str] = [x => ref x.name]  # error: E0408
+    var r: List[ref str] = []
+    if true:
+        let u = User52("x".repeat(30))
+        r = each52(fs, u)
+    print(r)
+
+fn conv53[T, U](xs: List[T], g: fn(T) -> U) -> List[U]:
+    var out: List[U] = []
+    for x in xs: out.push(g(x))
+    out
+fn outer53(g: fn(str) -> ref str) -> List[ref str]:
+    let t = ["x".repeat(30)]
+    conv53(t, g)  # error: E0408
+fn main53():
+    print(outer53(x => x))
+
+struct User60:
+    name: str
+fn first60(u: User60) -> ref str: ref u.name
+fn conv60[T, U](xs: List[T], g: fn(T) -> U) -> List[U]:
+    var out: List[U] = []
+    for x in xs: out.push(g(x))
+    out
+fn main60():
+    var r: List[ref str] = []
+    if true:
+        let xs = [User60("x".repeat(30))]
+        r = conv60(xs, first60)  # error: E0408
+    print(r)
+
+struct H65[T, U]:
+    f: fn(T) -> U
+    fn run(self, t: T) -> U: (self.f)(t)
+struct User65:
+    name: str
+fn none65(u: User65) -> ref str: ref "无"
+fn main65():
+    var h = H65[User65, ref str](own x => ref "a")
+    h.f = x => ref x.name  # error: E0408
+    var r = ref "无"
+    if true:
+        let u = User65("x".repeat(30))
+        r = h.run(u)
+    print(r)
+
+struct User76:
+    name: str
+fn conv76[T, U](xs: List[T], g: fn(T) -> U) -> List[U]:
+    var out: List[U] = []
+    for x in xs: out.push(g(x))
+    out
+fn main76():
+    var r: List[ref str] = []
+    let c = 1 > 2
+    let f: fn(User76) -> ref str = if c: (_x => ref "b") else: (x => ref x.name)  # error: E0408
+    if true:
+        let xs = [User76("x".repeat(30))]
+        r = conv76(xs, f)
+    print(r)
+
+fn main():
+    main51()
+    main52()
+    main53()
+    main60()
+    main65()
+    main76()

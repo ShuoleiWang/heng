@@ -1,0 +1,34 @@
+fn grade(n: int) -> str:
+    match n:
+        case ..0: "负"
+        case 0..60: "不及格"
+        case 60..=89: "及格"
+        case 90..: "优"
+fn kind(c: char) -> str: match c:
+    case 'a'..='z' | 'A'..='Z': "字母"
+    case '0'..='9': "数字"
+    case _: "其他"
+fn f(x: float) -> int: match x:
+    case ..0.5: 0
+    case 0.5..: 1
+    case _: 2
+fn main():
+    for n in [-5, 0, 59, 60, 89, 90, 1000]: print(n, grade(n))
+    print(deep(Some(Some(3))), deep(Some(None)), deep(None))
+    let n: int? = None
+    print(n ??
+        7)
+    print(kind('q'), kind('7'), kind('中'), f(0.2), f(0.5))
+
+# 类型 `T??` 在行尾不会把下一行接上来；`??` 前面有空格时才是运算符
+struct Deep:
+    x: int??
+    y: int
+
+fn deep(own v: int??) -> str: match v:
+    case Some(Some(n)): f"有 {n}"
+    case Some(None): "有，但是空"
+    case None: "没有"
+
+test "deep":
+    assert Deep(None, 1).y == 1

@@ -1,0 +1,79 @@
+# 语法边角：续行、括号里的代码块、let … else、`*x`
+from std.thread import Mutex
+
+fn ap(x: int, f: fn(int) -> str) -> str: f(x)
+fn parse(s: str) -> int:
+    let Ok(n) = int.parse(s) else: return -1
+    let Some(m) = (if n > 100: None else: Some(n * 2)) else:
+        print("too big")
+        return -2
+    m
+fn kind(n: int) -> str:
+    let r = if n < 0: "neg"
+        elif n == 0: "zero"
+        elif n < 10:
+            let s = "small"
+            s
+        else: "big"
+    r.copy()
+fn total(xs: List[int]) -> int:
+    xs.iter()
+        .filter(x => x % 2 == 1)
+        .map(x => x * x)
+        .sum()
+
+fn main():
+    print(1, 7)
+    print("a", 7, ap(3, x => str(x)))
+    print(ap(1, x => match x:
+        case 1: "one"
+        case _: "other"
+    ))
+    print(ap(2, x => if x == 1: "one"
+        else: "other"), ap(5, x => if x > 3:
+            let y = x * 2
+            f"big {y}"
+        else: "small".copy()
+        ), 7)
+    let m = {
+        "k": 1, "long":
+        2,
+    }
+    print(m, [
+        if m.len() > 1: 1
+        else: 2,
+        5
+    ])
+    print(ap(3, x =>
+        for i, y in [x, 2].iter().enumerate():
+            print(i, y)
+        "z".copy()
+    ))
+    [1, 2].iter().each(x => for i in 0..x:
+        print(x, i)
+    )
+    print(parse("x"), parse("7"), parse("500"))
+    print(kind(-1), kind(0), kind(5), kind(50))
+    print(total([1, 2, 3, 4, 5]))
+    let long = m.len() == 2
+        and total([1]) == 1
+        or false
+    print(long)
+    let n = Mutex(1)
+    *n.lock() += 41
+    print(*n.lock(), *Box(3) ** 2)
+    var b = Box(5)
+    *b = *b + 1
+    print(b)
+    for x in [1, 2, 3]: if x == 2: continue else: print("x", x)
+    if m.len() == 2: print("two")
+    (1, 2).show(mut Formatter())
+    let t = if long:
+        1
+    else:
+        2
+    -t
+    print(t)
+    var ys = [1, 2, 3]
+    ys.iter_mut().each((mut y) => y *= 10)
+    print(ys, -7 // 2, -7 % 3, 2 ** 10, 7 / 2)

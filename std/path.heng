@@ -1,0 +1,67 @@
+## File paths: joining, splitting and normalizing. A path is ordinary text, and the separator is `/`.
+## zh: 文件路径：拼接、拆分与规范化。路径就是普通文本，分隔符是 `/`。
+import std.os
+
+## Joins paths; an absolute second part is used as it is: `join("a", "b.txt")` is `a/b.txt`
+## zh: 拼接路径；后面的部分是绝对路径时直接采用它：`join("a", "b.txt")` 是 `a/b.txt`
+fn join(a: str, b: str) -> str:
+    if b.starts_with("/") or a.is_empty(): return b.copy()
+    if b.is_empty(): return a.copy()
+    if a.ends_with("/"): a + b else: f"{a}/{b}"
+fn is_absolute(p: str) -> bool: p.starts_with("/")
+## The last part: `a/b.txt` → `b.txt`
+## zh: 最后一部分：`a/b.txt` → `b.txt`
+fn name(p: str) -> ref str:
+    let t = _strip(p)
+    match t.rfind("/"):
+        case Some(i): ref t[i + 1..]
+        case None: t
+## The directory: `a/b.txt` → `a`; `.` when there is no directory part
+## zh: 所在目录：`a/b.txt` → `a`；没有目录部分时是 `.`
+fn parent(p: str) -> ref str:
+    let t = _strip(p)
+    match t.rfind("/"):
+        case Some(0): ref t[..1]
+        case Some(i): _strip(t[..i])
+        case None: "."
+## Removes trailing `/` (but keeps the root directory)
+## zh: 去掉末尾的 `/`（保留根目录）
+fn _strip(p: str) -> ref str:
+    var n = p.len()
+    while n > 1 and p[n - 1] == '/': n -= 1
+    ref p[..n]
+## The extension without the dot: `a/b.tar.gz` → `gz`; empty when there is none
+## zh: 扩展名，不含点：`a/b.tar.gz` → `gz`；没有则为空
+fn extension(p: str) -> ref str:
+    let n = name(p)
+    match n.rfind("."):
+        case Some(i): if i == 0: "" else: ref n[i + 1..]
+        case None: ""
+## The file name without its extension: `a/b.txt` → `b`
+## zh: 去掉扩展名的文件名：`a/b.txt` → `b`
+fn stem(p: str) -> ref str:
+    let n = name(p)
+    let e = extension(p)
+    if e.is_empty(): n else: ref n[..n.len() - e.len() - 1]
+## Changes the extension: `with_extension("a/b.txt", "md")` is `a/b.md`
+## zh: 换掉扩展名：`with_extension("a/b.txt", "md")` 是 `a/b.md`
+fn with_extension(p: str, ext: str) -> str:
+    let e = extension(p)
+    let t = _strip(p)
+    let base = if e.is_empty(): t else: t[..t.len() - e.len() - 1]
+    if ext.is_empty(): base.copy() else: f"{base}.{ext}"
+## Resolves `.`, `..` and repeated `/` without touching the file system
+## zh: 消去 `.`、`..` 和重复的 `/`，不访问文件系统
+fn normalize(p: str) -> str:
+    let root = p.starts_with("/")
+    var out: List[ref str] = []
+    for s in p.split("/"):
+        if s == "" or s == ".": continue
+        if s == ".." and not out.is_empty() and out[-1] != "..": _ = out.pop()
+        elif s == ".." and root: pass
+        else: out.push(s)
+    let body = out.join("/")
+    if root: "/" + body elif body.is_empty(): ".".copy() else: body
+## Makes a path absolute
+## zh: 变成绝对路径
+fn absolute(p: str) -> str!: if is_absolute(p): normalize(p) else: normalize(join(os.cwd()?, p))

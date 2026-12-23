@@ -1,0 +1,11 @@
+# 别的语言里常见的写法：报错时直接给出衡的写法
+fn main():
+    let xs = [3, 1, 2]
+    print(len(xs))  # error: E0230
+    print(max(1, 2))  # error: E0230
+    print(sorted(xs))  # error: E0230
+    print(sum(xs))  # error: E0230
+    for i in range(3): print(i)  # error: E0230
+    print(abs(-1))  # error: E0230
+    let s = input("名字：")  # error: E0230
+    print(s)

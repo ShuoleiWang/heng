@@ -1,0 +1,275 @@
+# 借用怎么流动只看签名，但不会因此误伤这些合理的写法
+from std.thread import Mutex
+import std.thread
+
+fn main01():
+    let names = ["a", "bbb", "cccc"]
+    let long = if true:
+        let limit = 2
+        names.iter().filter(x => x.len() > limit).collect()
+    else: []
+    let r: List[ref str] = long
+    print(r)
+
+fn main02():
+    let xs = ["x".repeat(3), "y".repeat(3)]
+    var ys: List[List[ref str]] = [[], []]
+    for (x, y) in xs.iter().zip(ys.iter_mut()): y.push(x)
+    print(ys)
+    ys.push([])
+    print(ys.len())
+
+struct Token03:
+    text: ref str
+    line: int
+struct Lexer03:
+    src: ref str
+    at: int
+    toks: mut List[Token03]
+    fn step(mut self) -> bool:
+        if self.at >= self.src.len(): return false
+        let s = self.at
+        while self.at < self.src.len() and self.src[self.at] != ' ': self.at += 1
+        self.toks.push(Token03(ref self.src[s..self.at], 1))
+        self.at += 1
+        true
+fn lex03(src: str) -> List[Token03]:
+    var out: List[Token03] = []
+    var lx = Lexer03(ref src, 0, mut out)
+    while lx.step(): pass
+    out
+fn main03():
+    let text = "let x = 1".copy()
+    let toks = lex03(text)
+    for t in toks: print(t.text)
+    var more: List[Token03] = []
+    var lx = Lexer03(ref text, 0, mut more)
+    lx.toks.push(Token03(ref lx.src[0..3], 9))
+    while lx.step(): pass
+    print(more.len(), more[0].text)
+    more.clear()
+
+struct Words04:
+    s: ref str
+    at: int
+impl Iterator[ref str] for Words04:
+    fn next(mut self) -> ref str?:
+        if self.at >= self.s.len(): return None
+        let b = self.at
+        while self.at < self.s.len() and self.s[self.at] != ' ': self.at += 1
+        let r = ref self.s[b..self.at]
+        self.at += 1
+        Some(r)
+fn main04():
+    var w = Words04("ab cd ef", 0)
+    let a = w.next()
+    let b = w.next()
+    print(a, b)
+    for x in own w: print(x)
+
+trait Widget05:
+    fn draw(self, mut out: List[str])
+struct Label05:
+    text: str
+impl Widget05 for Label05:
+    fn draw(self, mut out: List[str]): out.push(self.text.copy())
+struct App05:
+    items: List[dyn Widget05]
+    fn render(self, each: fn(ref dyn Widget05)):
+        for w in self.items: each(w)
+fn main05():
+    let app = App05([Label05("a") as dyn Widget05, Label05("b") as dyn Widget05])
+    var n = 0
+    for w in app.items:
+        var out: List[str] = []
+        w.draw(mut out)
+        n += out.len()
+    app.render(w =>
+        var out: List[str] = []
+        w.draw(mut out)
+        print(out)
+    )
+    print(n)
+
+fn main06():
+    let a = "a".repeat(3)
+    var xs: List[List[ref str]] = [[ref a, ref a, ref a], [ref a]]
+    if true:
+        var limit = 1
+        xs.iter_mut().each(x => x.truncate(limit))
+        limit += 1
+    print(xs)
+
+trait Widget07:
+    fn go(self)
+struct Btn07:
+    f: fn()
+impl Widget07 for Btn07:
+    fn go(self): (self.f)()
+fn mk07(own f: fn()) -> dyn Widget07: Btn07(f) as dyn Widget07
+struct Boxed07[T]:
+    v: T
+impl[T: Show] Widget07 for Boxed07[T]:
+    fn go(self): print(self.v)
+fn label07[T: Show](own x: T) -> dyn Widget07: Boxed07(x) as dyn Widget07
+fn main07():
+    let s = "x".repeat(3)
+    let ws = [mk07(own () => print(s)), label07(5), label07("t".copy())]
+    for w in ws: w.go()
+
+struct NodeView08:
+    text: ref str
+    depth: int
+trait Visitor08:
+    fn visit(mut self, n: NodeView08)
+struct Count08:
+    n: int
+    names: List[str]
+impl Visitor08 for Count08:
+    fn visit(mut self, n: NodeView08):
+        self.n += n.text.len()
+        self.names.push(n.text.copy())
+fn walk08[V: Visitor08](mut v: V, text: str):
+    for w in text.words(): v.visit(NodeView08(w, 1))
+fn main08():
+    var c = Count08(0, [])
+    if true:
+        let t = "ab cde f".copy()
+        walk08(mut c, t)
+        let d: List[ref dyn Visitor08] = []
+        print(d.len())
+    print(c.n, c.names)
+
+struct Signal09[T]:
+    initial: T
+    cur: Shared[Cell[T]]
+    fn reset(self) where T: Copy: self.cur.set(self.initial.copy())
+    fn set(self, own v: T): self.cur.set(v)
+    fn get(self) -> T where T: Copy: self.cur.get()
+fn main09():
+    let s = Signal09("a".copy(), Shared(Cell("b".copy())))
+    print(s.get())
+    s.set("c".copy())
+    print(s.get())
+    s.reset()
+    print(s.get())
+
+struct Pool10:
+    jobs: Mutex[List[fn()]]
+    fn add[T: Show](self, own x: T): self.jobs.lock().push(own () => print(x))
+    fn run(self):
+        while true:
+            let Some(j) = self.jobs.lock().pop() else: break
+            j()
+fn main10():
+    let p = Pool10(Mutex([]))
+    p.add(1)
+    p.add("x".copy())
+    p.run()
+    let found = Mutex([])
+    let xs = ["aa".copy(), "b".copy(), "ccc".copy()]
+    thread.par_for(xs.len(), i => if xs[i].len() > 1: found.lock().push(xs[i].copy()))
+    var r = found.into()
+    r.sort()
+    print(r)
+
+struct Rec11:
+    name: str
+    tag: str
+    n: int
+fn main11():
+    let rs = [Rec11("甲", "x", 1), Rec11("乙", "y", 2), Rec11("丙", "x", 3)]
+    var by: Map[ref str, List[ref Rec11]] = {}
+    for r in rs: by.entry(ref r.tag, []).push(r)
+    var keys: List[ref str] = by.keys().collect()
+    keys.sort()
+    for k in keys: print(k, by[k].iter().map(r => r.name.copy()).collect[List[str]]())
+    var best: ref Rec11? = None
+    for r in rs:
+        if let Some(b) = best: if b.n >= r.n: continue
+        best = r
+    print(best.unwrap().name)
+    let long = rs.iter().max_by(r => r.n)
+    print(long.unwrap().name)
+
+struct Out12:
+    parts: List[ref str]
+    fn add(mut self, s: ref str?) -> mut Out12:
+        if let Some(x) = s: self.parts.push(x)
+        self
+fn main12():
+    let a = "a".repeat(2)
+    var o = Out12([])
+    o.add(Some(ref a)).add(None).add(Some("lit"))
+    print(o.parts)
+
+fn main13():
+    let base = "b".repeat(2)
+    let add = (mut out: List[str], x: str) => out.push(f"{base}{x}")
+    var out: List[str] = []
+    add(mut out, "1")
+    add(mut out, "2")
+    print(out)
+    let pick = (xs: List[str], i: int) => xs[i].len() + base.len()
+    print(pick(out, 0))
+
+fn longest14(xs: List[ref str]) -> ref str:
+    var best = ref ""
+    for x in xs: if x.len() > best.len(): best = x
+    best
+fn main14():
+    let a = "aaa".copy()
+    var r = ref ""
+    if true:
+        let v = [ref a]
+        r = longest14(v)
+    print(r)
+
+struct H15[T]:
+    s: Shared[List[T]]
+    fn dup(self) -> Shared[List[T]]: self.s.copy()
+fn dup_fn15(x: Shared[fn() -> int]) -> Shared[fn() -> int]: x.copy()
+fn take_cell15[T](c: Cell[T], own v: T) -> T: c.replace(v)
+fn main15():
+    var seen: Set[ref str] = Set()
+    let long = "abc"
+    seen.add(ref long)
+    if true:
+        let key = "ab" + "c"
+        print(seen.remove(ref key))
+    print(seen)
+    let h = H15(Shared(["a", "b"]))
+    let d = h.dup()
+    print(d, dup_fn15(Shared(own () => 3)).count())
+    let c = Cell("旧")
+    print(take_cell15(c, "新"), c)
+
+struct E16:
+    name: str
+    peers: List[ref str]
+fn main16():
+    var xs = [E16("a", []), E16("b", [])]
+    for x in mut xs: x.peers.push("lit")
+    var it = xs.iter_mut()
+    if let Some(x) = it.next(): x.peers.push("one")
+    if let Some(x) = it.next(): x.peers.push("two")
+    xs.push(E16("c", []))
+    print(xs)
+
+fn main():
+    main01()
+    main02()
+    main03()
+    main04()
+    main05()
+    main06()
+    main07()
+    main08()
+    main09()
+    main10()
+    main11()
+    main12()
+    main13()
+    main14()
+    main15()
+    main16()

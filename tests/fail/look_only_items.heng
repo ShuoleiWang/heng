@@ -1,0 +1,10 @@
+# 里面是 `mut P`，外面却只是借来看的：只能看
+struct P:
+    name: str
+    age: int
+fn bad1(o: (mut P)?): if let Some(x) = o: x.age = 1  # error: E0410
+fn bad2(ps: List[(int, mut P)]):
+    for i, p in ps: p.age += i  # error: E0410
+fn bad3(mut ps: List[P]) -> int: ps.iter_mut().filter(p => p.name.pop().is_some()).count()  # error: E0410
+fn bad4(o: (mut P)?): if let Some(x) = o: change(mut x)  # error: E0410
+fn change(mut p: P): p.age = 3

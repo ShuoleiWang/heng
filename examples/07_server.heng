@@ -1,0 +1,62 @@
+# A guest book: an HTTP service, JSON, and state shared between threads.
+# Run it with: heng run examples/07_server.heng, and then
+#   curl localhost:8080/notes
+#   curl -d '{"author": "Ada", "text": "Hello"}' localhost:8080/notes
+import std.http
+import std.net
+import std.time
+from std.http import Request, Response
+from std.json import FromJson, ToJson
+from std.thread import Mutex, spawn
+
+struct Note:
+    author: str
+    text: str
+    ## May be missing when decoding; the server fills it in
+    at: str?
+
+# Without a body: implemented field by field
+impl ToJson for Note
+impl FromJson for Note
+
+struct App:
+    notes: Mutex[List[Note]]
+
+    fn handle(self, r: Request) -> Response:
+        match (ref r.method, ref r.path):
+            case ("GET", "/"): Response.html("<h1>Guest book</h1><p>GET /notes, POST /notes</p>")
+            case ("GET", "/notes"): Response.json(*self.notes.lock())
+            case ("POST", "/notes"):
+                match self.add(r):
+                    case Ok(n): Response.json({"count": n}, 201)
+                    case Err(e): Response.plain(f"{e}", 400)
+            case _: Response.not_found()
+
+    fn add(self, r: Request) -> int!:
+        var note: Note = r.json()?
+        note.at = Some(time.now().format("%F %T"))
+        var notes = self.notes.lock()
+        notes.push(note)
+        notes.len()
+
+fn main() -> ()!:
+    let app = App(Mutex([]))
+    print("http://localhost:8080")
+    # Every request has a thread of its own. app is borrowed to look at; modifying anything takes the Mutex
+    http.serve("127.0.0.1:8080", r => app.handle(r))
+
+test "leaving a note":
+    let l = net.listen("127.0.0.1:0")?
+    let url = f"http://{l.address()}/notes"
+    # Ends after 4 requests
+    let server = spawn(own () =>
+        let app = App(Mutex([]))
+        http.serve_on(l, r => app.handle(r), limit=4)
+    )
+    let made = http.post_json(url, {"author": "Ada", "text": "Hello"})?
+    assert made.status == 201
+    assert http.post(url, "{}")?.status == 400
+    let notes: List[Note] = http.get(url)?.read_json()?
+    assert notes.len() == 1 and notes[0].author == "Ada" and notes[0].at.is_some()
+    assert http.get(f"{url}/missing")?.status == 404
+    server.join()

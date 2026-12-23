@@ -1,0 +1,14 @@
+# `Share`：并行时可以带着借用；`Send`：线程可能活得更久，不能带借用
+import std.thread
+
+fn sizes[T](xs: List[T]) -> List[int]: thread.par_map(xs, _ => 1)  # error: E0305
+fn sizes2[T: Send](xs: List[T]) -> List[int]: thread.par_map(xs, _ => 1)
+fn sizes3[T: Share](xs: List[T]) -> List[int]: thread.par_map(xs, _ => 1)
+fn away[T: Share](own x: T) -> thread.Thread[T]: thread.spawn(own () => x)  # error: E0305
+
+fn main():
+    let cells = [Shared(Cell(1))]
+    print(thread.par_map(cells, c => c.get()))  # error: E0305
+    print(sizes3(cells))  # error: E0305
+    print(sizes(["a"]), sizes2(["a"]), sizes3(["a"]), sizes3(["a".trim()]))
+    print(sizes2(["a".trim()]))  # error: E0305

@@ -1,0 +1,62 @@
+import std.collections
+from std.collections import Deque, Heap
+import std.random
+
+test "deque: 两端进出":
+    var d = Deque[str]()
+    for i in 0..20: d.push(str(i))
+    for i in 0..5: d.push_front(f"-{i}")
+    assert d.len() == 25
+    assert d[0] == "-4" and d[-1] == "19"
+    assert d.pop_front() == Some("-4".copy())
+    assert d.pop() == Some("19".copy())
+    d[0] = "head".copy()
+    assert d.first() == Some("head")
+    var n = 0
+    for x in d: n += x.len()
+    assert n > 0
+    var out: List[str] = []
+    for x in own d: out.push(x)
+    assert out.len() == 23 and out[0] == "head"
+
+test "deque: 反复进出不会越长越大":
+    var d = Deque[int]()
+    for i in 0..1000:
+        d.push(i)
+        d.push(i + 1)
+        assert d.pop_front().is_some()
+    assert d.len() == 1000
+    assert d.copy() == d
+    d.clear()
+    assert d.is_empty() and d.pop() == None
+
+test "heap: 与排序结果一致":
+    var r = random.Rng(7)
+    let xs = [r.int(0..1000) for _ in 0..500]
+    var h = Heap[int]()
+    for x in xs: h.push(x)
+    assert h.peek() == xs.iter().min()
+    var a: List[int] = []
+    while let Some(x) = h.pop(): a.push(x)
+    var b = xs.copy()
+    b.sort()
+    assert a == b
+    assert Heap.from_list(xs.copy()).into_sorted() == b
+
+test "heap: 自定义次序":
+    var h = Heap[(str, int)].by((a, b) => b.1.cmp(a.1))
+    h.push(("low".copy(), 1))
+    h.push(("high".copy(), 9))
+    h.push(("mid".copy(), 5))
+    assert h.pop().unwrap().0 == "high"
+    assert h.pop().unwrap().0 == "mid"
+    assert h.len() == 1
+
+test "计数与分组":
+    let words = "the cat and the dog and the bird".words().map(w => w.copy()).collect[List[str]]()
+    let c = collections.count(words.iter().map(w => w.copy()))
+    assert c["the"] == 3 and c["and"] == 2 and c["bird"] == 1
+    let top = collections.most_common(c, 2)
+    assert top == [("the".copy(), 3), ("and".copy(), 2)]
+    let g = collections.group_by(words, w => w.len())
+    assert g[3].len() == 7 and g[4] == ["bird"]

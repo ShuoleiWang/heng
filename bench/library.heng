@@ -1,0 +1,64 @@
+# 标准库常用操作的耗时，与 Python 的对应操作比较：python3 bench/run.py --library
+#
+# 每行输出：名字、毫秒（五次里最快的一次）、核对用的结果
+import std.fs
+import std.hash
+import std.json
+import std.time
+from std.json import Json, ToJson, FromJson
+from std.random import Rng
+from std.regex import Regex
+
+struct User:
+    id: int
+    name: str
+    email: str
+    score: float
+    tags: List[str]
+    active: bool
+
+impl ToJson for User
+impl FromJson for User
+
+fn measure(name: str, f: fn() -> int):
+    var best = 1e18
+    var check = 0
+    for _ in 0..5:
+        let t = time.Instant.now()
+        check = f()
+        best = best.min(t.elapsed().millis())
+    print(f"{name}\t{best:.2f}\t{check}")
+
+fn main() -> ()!:
+    let users = fs.read("users.json")?
+    let text = fs.read("words.txt")?
+    let tree = json.parse(users)?
+    let typed = json.decode[List[User]](users)?
+    measure("JSON 解析", () => json.parse(users).unwrap().as_list().unwrap().len())
+    measure("JSON 解析成结构体", () => json.decode[List[User]](users).unwrap().len())
+    measure("JSON 写出", () => json.encode(tree).len())
+    measure("JSON 从结构体写出", () => json.encode(typed).len())
+
+    let find = (name: str, pattern: str) =>
+        let re = Regex(pattern).unwrap()
+        measure(f"正则 {pattern}", () => re.find_all(users).len())
+    find("字面量", "u99999@")
+    find("邮箱", r"\w+@\w+\.com")
+    find("数字", r"\d+\.\d+")
+    find("分组", r""""id":(\d+),"name":"(\w+)""")
+
+    var rng = Rng(1)
+    let numbers = [rng.int(0..1000000000) for _ in 0..1000000]
+    let names = [f"名字{n}" for n in numbers]
+    measure("排序 100 万个整数", () => numbers.sorted().len())
+    measure("排序 100 万个字符串", () => names.sorted().len())
+    measure("100 万个整数放进哈希表再查一遍", () =>
+        var m: Map[int, int] = {}
+        for i, n in numbers.enumerate(): m[n] = i
+        numbers.iter().filter(n => n in m).count()
+    )
+    measure("按空白切分文本", () => text.words().count())
+    measure("按行遍历文本", () => text.lines().map(l => l.len()).sum())
+    measure("替换字符串", () => text.replace("the", "THE").len())
+    measure("格式化 100 万次", () => (0..1000000).iter().map(i => f"{i}: {i * 2}").map(s => s.len()).sum())
+    measure("SHA-256", () => hash.sha256(users.bytes())[0] as int)

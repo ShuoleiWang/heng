@@ -1,0 +1,65 @@
+# 最近最少使用缓存：双向链表用下标表示
+struct Node[K, V]:
+    key: K
+    value: V
+    prev: int
+    next: int
+
+struct Lru[K: Hash + Copy, V]:
+    cap: int
+    map: Map[K, int]
+    nodes: List[Node[K, V]]
+    head: int
+    tail: int
+
+    fn new(cap: int) -> Self: Self(cap, {}, [], -1, -1)
+    fn len(self) -> int: self.map.len()
+    fn _unlink(mut self, i: int):
+        let (p, n) = (self.nodes[i].prev, self.nodes[i].next)
+        if p >= 0: self.nodes[p].next = n else: self.head = n
+        if n >= 0: self.nodes[n].prev = p else: self.tail = p
+    fn _push_front(mut self, i: int):
+        self.nodes[i].prev = -1
+        self.nodes[i].next = self.head
+        if self.head >= 0: self.nodes[self.head].prev = i
+        self.head = i
+        if self.tail < 0: self.tail = i
+    fn get(mut self, k: K) -> ref(self) V?:
+        let i = self.map.get(k)?
+        self._unlink(i)
+        self._push_front(i)
+        Some(ref self.nodes[i].value)
+    fn put(mut self, own k: K, own v: V):
+        if let Some(i) = self.map.get(k):
+            self.nodes[i].value = v
+            self._unlink(i)
+            self._push_front(i)
+            return
+        if self.map.len() == self.cap:
+            let i = self.tail
+            self._unlink(i)
+            self.map.remove(self.nodes[i].key)
+            self.map[k.copy()] = i
+            self.nodes[i] = Node(k, v, -1, -1)
+            self._push_front(i)
+        else:
+            self.nodes.push(Node(k.copy(), v, -1, -1))
+            self.map[k] = self.nodes.len() - 1
+            self._push_front(self.nodes.len() - 1)
+    fn keys(self) -> List[ref(self) K]:
+        var out: List[ref K] = []
+        var i = self.head
+        while i >= 0:
+            out.push(ref self.nodes[i].key)
+            i = self.nodes[i].next
+        out
+
+fn main():
+    var c = Lru[str, int].new(2)
+    c.put("a", 1)
+    c.put("b", 2)
+    print(c.get("a"), c.keys())
+    c.put("c", 3)
+    print(c.get("b"), c.get("a"), c.get("c"), c.len(), c.keys())
+    c.put("a", 10)
+    print(c.keys(), c.get("a") ?? 0)

@@ -1,0 +1,84 @@
+# A calculator: a recursive enum, Box, parsing character by character, and errors with positions.
+# Run it with: heng run examples/08_calc.heng, and then type (1 + 2) * -3 / 4
+import std.io
+
+enum Expr:
+    Num(v: float)
+    Neg(x: Box[Expr])
+    Bin(op: char, a: Box[Expr], b: Box[Expr])
+
+    fn eval(self) -> float!:
+        match self:
+            case Num(v): v
+            case Neg(x): -x.eval()?
+            case Bin(op, a, b):
+                let (x, y) = (a.eval()?, b.eval()?)
+                match op:
+                    case '+': x + y
+                    case '-': x - y
+                    case '*': x * y
+                    case _:
+                        if y == 0.0: raise "division by zero"
+                        x / y
+
+struct Parser:
+    s: List[char]
+    at: int
+
+    fn peek(mut self) -> char?:
+        while self.at < self.s.len() and self.s[self.at].is_space(): self.at += 1
+        self.s.get(self.at)
+
+    fn fail[T](self, why: str) -> T!: raise f"character {self.at + 1}: {why}"
+
+    ## Binary operators, loosest first: level 0 is addition and subtraction, 1 is multiplication and division
+    fn binary(mut self, level: int) -> Expr!:
+        if level == 2: return self.unary()
+        var left = self.binary(level + 1)?
+        while let Some(c) = self.peek():
+            if c not in (if level == 0: "+-" else: "*/"): break
+            self.at += 1
+            left = Expr.Bin(c, Box(left), Box(self.binary(level + 1)?))
+        Ok(left)
+
+    fn unary(mut self) -> Expr!:
+        match self.peek():
+            case None: self.fail("expected a number")
+            case Some('-'):
+                self.at += 1
+                Ok(Expr.Neg(Box(self.unary()?)))
+            case Some('('):
+                self.at += 1
+                let inside = self.binary(0)?
+                if self.peek() != Some(')'): return self.fail("missing )")
+                self.at += 1
+                Ok(inside)
+            case Some(_):
+                let from = self.at
+                while self.at < self.s.len() and (self.s[self.at].is_digit() or self.s[self.at] == '.'): self.at += 1
+                if self.at == from: return self.fail("expected a number")
+                Ok(Expr.Num(float.parse(self.s[from..self.at].iter().join(""))?))
+
+fn parse(text: str) -> Expr!:
+    var p = Parser(text.chars().collect(), 0)
+    let e = p.binary(0)?
+    if let Some(c) = p.peek(): return p.fail(f"unexpected {c}")
+    Ok(e)
+
+fn calc(text: str) -> float!: parse(text)?.eval()
+
+fn main() -> ()!:
+    for line in io.lines():
+        match calc(line):
+            case Ok(v): print(v)
+            case Err(e): print(f"error: {e}")
+
+test "precedence and associativity":
+    assert calc("1 + 2 * 3")? == 7.0
+    assert calc("10 - 4 - 3")? == 3.0
+    assert calc("-(1 + 2) * 2 / 4")? == -1.5
+
+test "errors":
+    assert str(calc("1 / 0").unwrap_err()) == "division by zero"
+    assert str(calc("(1 + 2").unwrap_err()) == "character 7: missing )"
+    assert str(calc("1 2").unwrap_err()) == "character 3: unexpected 2"

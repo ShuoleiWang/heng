@@ -1,0 +1,14 @@
+struct Item:
+    name: str
+    price: float
+    count: int = 1
+    fn total(self) -> float: self.price * self.count
+
+fn dearest(items: List[Item]) -> ref Item?:
+    items.iter().max_by(i => i.total())
+
+fn main():
+    var stock = [Item("pencil", 1.5, 100), Item("notebook", 6.0, 20)]
+    if let Some(top) = dearest(stock):
+        stock.clear()
+        print(top.name)

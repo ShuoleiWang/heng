@@ -1,0 +1,22 @@
+# 并行的函数会等全部线程结束，所以可以直接处理借来的切片，不用先复制
+import std.thread
+
+fn sizes[T: Share](xs: List[T], f: fn(T) -> int) -> int: xs.iter().map(x => f(x)).sum()
+
+fn main():
+    let text = "the cat sat on the mat the end ".repeat(3)
+    let words = text.words().collect()
+    print(thread.par_map(words, w => w.len()).iter().sum())
+    let short = thread.par_map(words, w => w[..w.len().min(2)])
+    print(short[..5], short.len())
+    print(thread.par_map(text.lines().collect(), l => l.words().max().unwrap()))
+    var views = [ref text[0..3], ref text[4..7]]
+    thread.par_each(mut views, (mut v) => v = ref v[1..])
+    print(views)
+    let names = ["甲", "乙", "丙"]
+    let refs = [ref n for n in names]
+    let hits = thread.Atomic(0)
+    thread.par_for(refs.len(), i => hits.add(refs[i].len()))
+    print(hits)
+    print(thread.par_map([2, 0, 1], i => ref names[i]))
+    print(sizes(words, w => w.len()), sizes([1, 2], n => n))

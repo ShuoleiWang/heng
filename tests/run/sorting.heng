@@ -1,0 +1,59 @@
+# 排序：各种长度和分布，与定义直接核对；比较函数自相矛盾时元素也不多不少
+import std.random
+
+struct Rec:
+    key: int
+    at: int
+    name: str
+
+fn check_stable(mut xs: List[Rec]):
+    for i, x in xs.iter_mut().enumerate(): x.at = i
+    let n = xs.len()
+    let sum = xs.iter().map(x => x.key).sum()
+    xs.sort_by(x => x.key)
+    for w in xs.windows(2): assert w[0].key < w[1].key or w[0].key == w[1].key and w[0].at < w[1].at
+    assert xs.len() == n and xs.iter().map(x => x.key).sum() == sum
+    assert xs.iter().map(x => x.at).to_set().len() == n
+
+fn main():
+    var r = random.Rng(42)
+    for n in 0..150:
+        for spread in [1, 2, 5, 1000]:
+            var xs = [Rec(r.int(0..spread), 0, f"名{i}") for i in 0..n]
+            check_stable(mut xs)
+            # 已经有序，再倒过来，再弄乱末尾
+            check_stable(mut xs)
+            xs.sort_by(x => -x.key)
+            check_stable(mut xs)
+            if n > 3:
+                xs[n - 1].key = -1
+                xs[n - 2].key = r.int(0..spread)
+                check_stable(mut xs)
+    print("稳定")
+
+    for n in 0..200:
+        var xs = [Rec(i, i, f"名{i}") for i in 0..n]
+        xs.sort_with((_a, _b) => random.int(-1..2))
+        assert xs.iter().map(x => x.at).to_set().len() == n
+        assert xs.iter().all(x => x.name == f"名{x.at}")
+    print("不丢不重")
+
+    var words = ["pear", "fig", "apple", "kiwi", "date", "banana", "plum", "lime", "lemon"]
+    words.sort()
+    print(words)
+    words.sort_by(w => (w.len(), ref w))
+    print(words)
+    words.sort_with((a, b) => b.cmp(a))
+    print(words)
+    print([3.5, -1.0, 2.25].sorted(), [(2, 'b'), (1, 'z'), (2, 'a')].sorted())
+    var none: List[int] = []
+    none.sort()
+    print(none)
+
+    # 排序的键可以只是借用，不必复制
+    var people = [("王五", 30), ("张三", 25), ("李四", 30)]
+    people.sort_by(p => p.0)
+    print(people)
+    people.sort_by(p => (-p.1, ref p.0))
+    print(people)
+    print(people.iter().min_by(p => p.0), people.iter().max_by(p => (p.1, ref p.0)))

@@ -1,0 +1,212 @@
+main  debug/tour.heng:37
+   34 │     xs[i] + base
+   35 │ 
+   36 │ fn main():
+→  37 │     let t = make(0, 7)
+   38 │     let zoo: List[dyn Animal] = [Dog("旺财", 3) as dyn Animal, Bird(2) as dyn Animal]
+   39 │     var total = 0
+   40 │     for a in zoo:
+> b 39
+断点 1：debug/tour.heng:39
+> c
+断点 1，main  debug/tour.heng:39
+   36 │ fn main():
+   37 │     let t = make(0, 7)
+   38 │     let zoo: List[dyn Animal] = [Dog("旺财", 3) as dyn Animal, Bird(2) as dyn Animal]
+→  39 │     var total = 0
+   40 │     for a in zoo:
+   41 │         total += a.legs()
+   42 │         print(a.noise())
+> p t
+Some(Tree(left=Some(Tree(left=Some(Tree(left=None, right=None, key=0)), right=Some(Tree(left=None, right=None, key=2)), key=1)), right=Some(Tree(left=Some(Tree(left=None, right=None, key=4)), right=Some(Tree(left=None, right=None, key=6)), key=5)), key=3))
+> p zoo
+[Dog(name="旺财", age=3), Bird(wings=2)]
+> p zoo[0].name
+"旺财"
+> p zoo[1].wings
+2
+> p t.left.key
+1
+> p t.left.right.key + 1
+3
+> p len
+这里没有变量 `len`
+> s
+main  debug/tour.heng:40
+   39 │     var total = 0
+→  40 │     for a in zoo:
+   41 │         total += a.legs()
+> s
+main  debug/tour.heng:41
+   40 │     for a in zoo:
+→  41 │         total += a.legs()
+   42 │         print(a.noise())
+> s
+Dog.legs  debug/tour.heng:16
+   15 │     fn noise(self) -> str
+→  16 │     fn legs(self) -> int: 4
+   17 │ 
+> bt
+→  0  Dog.legs  debug/tour.heng:16
+   1  main  debug/tour.heng:41
+> finish
+main  debug/tour.heng:41
+   40 │     for a in zoo:
+→  41 │         total += a.legs()
+   42 │         print(a.noise())
+> info
+  1  debug/tour.heng:39（经过 1 次）
+> d
+已删除全部断点
+> b 44 if x > 10
+断点 2：debug/tour.heng:44
+> b 45 if nope
+那里没有变量 `nope`
+> c
+旺财: 汪
+叽
+断点 2，main.<闭包 2>  debug/tour.heng:45
+   42 │         print(a.noise())
+   43 │     let xs = [5, 3, 8]
+   44 │     let ys = xs.iter().map(x => x * 2).filter(x =>
+→  45 │         let big = x > 6
+   46 │         big).collect()
+   47 │     print(ys, total)
+   48 │     let r = fib(5)
+> bt
+→  0  main.<闭包 2>  debug/tour.heng:45
+   1  main  debug/tour.heng:44
+> locals
+  x = 16
+> d
+已删除全部断点
+> b fib if n == 1
+断点 3：debug/tour.heng:29
+> c
+[10, 16] 6
+断点 3，fib  debug/tour.heng:29
+   26 │     fn legs(self) -> int: 2
+   27 │ 
+   28 │ fn fib(n: int) -> int:
+→  29 │     if n < 2: return n
+   30 │     fib(n - 1) + fib(n - 2)
+   31 │ 
+   32 │ fn risky(xs: List[int], i: int) -> int:
+> bt
+→  0  fib  debug/tour.heng:29
+   1  fib  debug/tour.heng:30
+   2  fib  debug/tour.heng:30
+   3  fib  debug/tour.heng:30
+   4  fib  debug/tour.heng:30
+   5  main  debug/tour.heng:48
+> finish
+fib  debug/tour.heng:30
+   29 │     if n < 2: return n
+→  30 │     fib(n - 1) + fib(n - 2)
+   31 │ 
+> finish
+fib  debug/tour.heng:30
+   29 │     if n < 2: return n
+→  30 │     fib(n - 1) + fib(n - 2)
+   31 │ 
+> d
+已删除全部断点
+> log 29 n={n} 平方={n*n}
+断点 4：debug/tour.heng:29
+> b 56
+断点 5：debug/tour.heng:56
+> c
+n=1 平方=1
+n=2 平方=4
+n=1 平方=1
+n=0 平方=0
+n=3 平方=9
+n=2 平方=4
+n=1 平方=1
+n=0 平方=0
+n=1 平方=1
+5
+断点 5，线程 2，main.<闭包 3>  debug/tour.heng:56
+   53 │     set.add(9)
+   54 │     let s2 = shared.copy()
+   55 │     let h = thread.spawn(own () =>
+→  56 │         s2.lock().push(3)
+   57 │         42)
+   58 │     print(h.join(), c.get(), set.len())
+   59 │     let mut_ref = shared.lock().len()
+> p s2
+Mutex([1, 2])
+> bt
+→  0  main.<闭包 3>  debug/tour.heng:56
+> d
+已删除全部断点
+> b 59
+断点 6：debug/tour.heng:59
+> c
+42 7 3
+断点 6，main  debug/tour.heng:59
+   56 │         s2.lock().push(3)
+   57 │         42)
+   58 │     print(h.join(), c.get(), set.len())
+→  59 │     let mut_ref = shared.lock().len()
+   60 │     print(risky(xs, mut_ref + 3))
+> p shared
+Mutex([1, 2, 3])
+> p c
+Cell(7)
+> p set
+{1, 2, 9}
+> p r
+5
+> p xs[0..2]
+[5, 3]
+> p ys[-1] == 16 and total > 5
+true
+> p "x" in name
+这里没有变量 `name`
+> set total = total * 7
+total = 42
+> p total
+42
+> set total = "x"
+只能给数字、bool 和 char 赋值
+> thread 9
+没有这个线程
+> threads
+→ 1（主线程）  main  debug/tour.heng:59
+> c
+panic：下标 6 越界，长度是 3
+risky  debug/tour.heng:34
+   31 │ 
+   32 │ fn risky(xs: List[int], i: int) -> int:
+   33 │     let base = 10
+→  34 │     xs[i] + base
+   35 │ 
+   36 │ fn main():
+   37 │     let t = make(0, 7)
+> bt
+→  0  risky  debug/tour.heng:34
+   1  main  debug/tour.heng:60
+> locals
+  xs = [5, 3, 8]
+  i = 6
+  base = 10
+> up
+main  debug/tour.heng:60
+   59 │     let mut_ref = shared.lock().len()
+→  60 │     print(risky(xs, mut_ref + 3))
+> p mut_ref
+3
+> bt all
+   -  rt_panic
+   -  panic  <std>/core/panic.heng:*
+   -  index_panic  <std>/core/list.heng:*
+   -  List[int].at  <std>/core/list.heng:*
+   0  risky  debug/tour.heng:34
+→  1  main  debug/tour.heng:60
+   -  heng_main
+   -  main
+> c
+程序结束，退出码 101
+> p total
+程序没有在运行；用 run 重新开始

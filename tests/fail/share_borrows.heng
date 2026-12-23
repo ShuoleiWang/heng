@@ -1,0 +1,18 @@
+# 并行的闭包带着借用时，照样检查借用能活多久
+import std.thread
+
+fn main():
+    var out: List[ref str] = []
+    var views: List[ref str] = ["a", "b"]
+    let count = Cell(0)
+    if true:
+        let s = "a b".repeat(3)
+        let names = ["x".repeat(2), "y".repeat(2)]
+        out = thread.par_map(s.split(" ").collect(), w => w.trim())
+        print(out)
+        out = thread.par_map([0, 1], i => ref names[i])  # error: E0403
+        thread.par_each(mut views, (mut v) => v = ref s.trim())  # error: E0403
+    print(out, views)
+    thread.par_for(3, i => count.set(i))  # error: E0411
+    let ws = "a b".split(" ").collect()
+    thread.spawn(own () => print(ws)).join()  # error: E0411

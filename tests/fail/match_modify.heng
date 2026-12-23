@@ -1,0 +1,11 @@
+enum E:
+    Name(str)
+    Empty
+
+fn main():
+    var e = E.Name("abc" + "d")
+    match e:
+        case E.Name(s):
+            e = E.Empty  # error: E0402
+            print(s)
+        case E.Empty: pass

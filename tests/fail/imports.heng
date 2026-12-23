@@ -1,0 +1,11 @@
+# 导入失败只报告一次，之后用到这些名字时不再重复
+import std.maths  # error: E0201
+import std.http.Request  # error: E0201
+from std.fs import reed, write  # error: E0205
+from std.nothing import a, b  # error: E0201
+
+fn f(r: Request) -> float: maths.sqrt(2.0)
+
+fn main() -> ()!:
+    write("x", reed("y")?)?
+    print(a, b)

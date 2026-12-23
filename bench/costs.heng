@@ -1,0 +1,194 @@
+# 常见操作各花多少时间，以及同一件事换种写法差多少：heng run --release bench/costs.heng
+#
+# 第一张表把同一种操作重复很多次，取最快的一遍，再除以次数；其中包括循环和取数据本身的零点几纳秒。
+import std.thread
+from std.thread import Mutex
+import std.time
+
+trait Shape:
+    fn area(self) -> int
+struct Square:
+    w: int
+impl Shape for Square:
+    fn area(self) -> int: self.w * self.w
+struct Rect:
+    w: int
+    h: int
+impl Shape for Rect:
+    fn area(self) -> int: self.w * self.h
+
+## 与上面两个结构体相同的内容，写成枚举
+enum Figure:
+    Even(w: int)
+    Uneven(w: int, h: int)
+    fn area(self) -> int:
+        match self:
+            case Even(w): w * w
+            case Uneven(w, h): w * h
+
+struct Table:
+    rows: List[(str, float, str)]
+    ## 各项结果之和：打印出来，计算才不会被整个优化掉
+    check: int
+
+    fn add(mut self, name: str, n: int, f: fn() -> int):
+        var best = float.infinity()
+        for _ in 0..7:
+            let t = time.start()
+            self.check +%= f()
+            best = best.min(t.elapsed().nanos() as float)
+        let ns = best / n as float
+        let shown = if ns < 1000.0: f"{ns:.1f} ns" elif ns < 1000000.0: f"{ns / 1000.0:.1f} µs" else: f"{ns / 1000000.0:.1f} ms"
+        self.rows.push((name.copy(), ns, shown))
+
+fn main():
+    let n = 1_000_000
+    var x = 12345
+    var keys: List[int] = []
+    for _ in 0..n:
+        x = (x * 1103515245 + 12345) % 2147483648
+        keys.push(x >> 8)
+    let small = keys.iter().map(k => k & 1023).collect()
+    let names = small.iter().map(k => f"name{k}").collect()
+    let shapes = (0..1024).iter().map(i => if keys[i] & 1 == 0: Square(i) as dyn Shape else: Rect(i, 2) as dyn Shape).collect()
+    let squares = (0..1024).iter().map(i => Square(i) as dyn Shape).collect()
+    let funcs: List[fn(int) -> int] = [own a => a + 1, own a => a ^ 3, own a => a * 2 % 1000]
+    let few = small.iter().map(k => (k, k)).to_map()
+    let many = keys.iter().map(k => (k, k)).to_map()
+    let byname: Map[ref str, int] = names.iter().map(s => (ref s, s.len())).to_map()
+    let shared = Shared(5)
+    let lock = Mutex(0)
+    let block = List.filled(1000, 7)
+
+    var t = Table([], 0)
+    t.add("读列表里的一个元素（随机位置，在缓存里）", n, () =>
+        var s = 0
+        for k in small: s += keys[k]
+        s
+    )
+    t.add("经由变量调用闭包，总是同一个", n, () =>
+        var s = 0
+        for k in small: s += funcs[k & 0](k)
+        s
+    )
+    t.add("同上，三个闭包没有规律地轮换", n, () =>
+        var s = 0
+        for k in small: s += funcs[k % 3](k)
+        s
+    )
+    t.add("调用 `dyn` 的方法，总是同一种类型", n, () =>
+        var s = 0
+        for k in small: s += squares[k].area()
+        s
+    )
+    t.add("同上，两种类型没有规律地混在一起", n, () =>
+        var s = 0
+        for k in small: s += shapes[k].area()
+        s
+    )
+    t.add("`xs.push(1)`", n, () =>
+        var out: List[int] = []
+        for k in small: out.push(k)
+        out.len()
+    )
+    t.add("查哈希表，键是整数，1024 项", n, () =>
+        var s = 0
+        for k in small: s += few[k]
+        s
+    )
+    t.add("查哈希表，键是整数，100 万项（多半不在缓存里）", n, () =>
+        var s = 0
+        for k in keys: s += many[k]
+        s
+    )
+    t.add("查哈希表，键是短字符串，1024 项", n, () =>
+        var s = 0
+        for k in names: s += byname[k]
+        s
+    )
+    t.add("`Shared` 多一个主人，再少一个", n, () =>
+        var s = 0
+        for k in small:
+            let other = shared.copy()
+            s += *other + k
+        s
+    )
+    t.add("没有竞争时锁一次 `Mutex`", n, () =>
+        for k in small: lock.with((mut v) => v +%= k)
+        *lock.lock()
+    )
+    t.add("`Box(x)`：分配，用完释放", n, () => small.iter().map(k => Box(k)).collect().len())
+    t.add("复制一个短字符串，用完释放", n, () => names.iter().map(s => s.copy()).collect().len())
+    t.add("`f\"name{k}\"`：格式化成新的字符串", n, () => small.iter().map(k => f"name{k}").collect().len())
+    t.add("复制 1000 个整数的列表", 10000, () =>
+        var s = 0
+        for k in small[..10000]:
+            let c = block.copy()
+            s += c[k % 1000]
+        s
+    )
+    t.add("开一个线程并等它结束", 200, () =>
+        var s = 0
+        for k in small[..200]: s += thread.spawn(own () => k + 1).join()
+        s
+    )
+
+    print("| 操作 | 每次 |\n|---|---|")
+    for name, _, shown in t.rows: print(f"| {name} | {shown} |")
+    t.rows.clear()
+
+    let words = keys.iter().take(300000).map(k => f"w{k & 0xFFFF}").collect()
+    let text = words.join(" ")
+    let figures = (0..n).iter().map(i => if keys[i] & 1 == 0: Figure.Even(i & 1023) else: Figure.Uneven(i & 1023, 2)).collect()
+    let boxed = (0..n).iter().map(i => if keys[i] & 1 == 0: Square(i & 1023) as dyn Shape else: Rect(i & 1023, 2) as dyn Shape).collect()
+    let some = keys[..2000].copy()
+
+    t.add("用 `Map[str, int]` 数单词，键是 `w.copy()`", 1, () =>
+        var m: Map[str, int] = {}
+        for w in text.words(): m.entry(w.copy(), 0) += 1
+        m.len()
+    )
+    t.add("键只借用原文：`Map[ref str, int]`", 1, () =>
+        var m: Map[ref str, int] = {}
+        for w in text.words(): m.entry(w, 0) += 1
+        m.len()
+    )
+    t.add("逐段接成 100 KB 的字符串：`s = s + w`", 1, () =>
+        var s = ""
+        for w in words[..15000]: s = s + w
+        s.len()
+    )
+    t.add("在原处追加：`s += w`", 1, () =>
+        var s = ""
+        for w in words[..15000]: s += w
+        s.len()
+    )
+    t.add("在 2000 个元素的列表里查 2000 次：`xs.contains(x)`", 1, () => some.iter().filter(x => some.contains(x + 1)).count())
+    t.add("先放进集合：`xs.iter().to_set()`", 1, () =>
+        let all = some.iter().to_set()
+        some.iter().filter(x => all.contains(x + 1)).count()
+    )
+    t.add("100 万个图形放在 `List[dyn Shape]` 里，面积求和", 1, () => boxed.iter().map(f => f.area()).sum())
+    t.add("种类固定，改用枚举：`List[Figure]`", 1, () => figures.iter().map(f => f.area()).sum())
+    t.add("把 1000 个整数的平方和算 1000 遍：`s += x * x`", 1, () =>
+        var s = 0
+        for i in 0..1000: for k in small[i..i + 1000]: s += k * k
+        s
+    )
+    t.add("不需要检查溢出时：`s +%= x *% x`", 1, () =>
+        var s = 0
+        for i in 0..1000: for k in small[i..i + 1000]: s +%= k *% k
+        s
+    )
+    let jobs = (0..64).iter().collect()
+    t.add("64 份互不相关的计算：`jobs.iter().map(heavy)`", 1, () => jobs.iter().map(heavy).sum())
+    t.add(f"分给 {thread.cpu_count()} 个线程：`thread.par_map(jobs, heavy)`", 1, () => thread.par_map(jobs, heavy).iter().sum())
+
+    print("\n| 写法 | 用时 |\n|---|---|")
+    for name, _, shown in t.rows: print(f"| {name} | {shown} |")
+    eprint(t.check)
+
+fn heavy(seed: int) -> int:
+    var x = seed
+    for _ in 0..200000: x = (x * 1103515245 + 12345) % 2147483648
+    x

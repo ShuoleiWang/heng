@@ -1,0 +1,366 @@
+## HTTP/1.1: a simple client and a multi-threaded server.
+##
+##     let r = http.get("http://localhost:8080/hello")?
+##     print(r.status, r.text())
+##
+##     http.serve("127.0.0.1:8080", req => match req.path:
+##         case "/": Response.plain("Hello")
+##         case _: Response.not_found()
+##     )?
+##
+## There is no TLS yet, so `https://` is not supported. To face the public internet, put it behind a reverse proxy such as nginx.
+## zh: HTTP/1.1：简单的客户端与多线程服务器。
+##
+##     let r = http.get("http://localhost:8080/hello")?
+##     print(r.status, r.text())
+##
+##     http.serve("127.0.0.1:8080", req => match req.path:
+##         case "/": Response.plain("你好")
+##         case _: Response.not_found()
+##     )?
+##
+## 还没有 TLS，所以不支持 `https://`。面向公网时请放在 nginx 之类的反向代理后面。
+from std.core.panic import tr
+from std.net import Stream, Listener
+from std.json import ToJson, FromJson
+from std.time import Duration
+import std.net
+import std.json
+import std.thread
+import std.time
+import std.encoding
+
+## Headers. Names are case-insensitive and stored in lower case. A name can have several values, such as `Set-Cookie`
+## zh: 头部：名字不区分大小写，统一存成小写。同一个名字可以有几个值，例如 `Set-Cookie`
+struct Headers:
+    _v: List[(str, str)]
+    fn new() -> Self: Self([])
+    ## The (first) value of this name
+    ## zh: 这个名字的（第一个）值
+    fn get(self, name: str) -> ref(self) str?:
+        for (k, v) in self._v: if _same(k, name): return Some(v)
+        None
+    ## All values of this name
+    ## zh: 这个名字的全部值
+    fn all(self, name: str) -> List[str]: [v.copy() for (k, v) in self._v if _same(k, name)]
+    ## Sets this one value, replacing any others
+    ## zh: 设成这一个值，替换已有的
+    fn set(mut self, name: str, value: str):
+        self.remove(name)
+        self.add(name, value)
+    ## Adds another value and keeps the others. Line breaks in the value become spaces, so it cannot smuggle in another header
+    ## zh: 再加一个值，保留已有的。值里的换行会换成空格，所以不会多出别的头部
+    @track_caller
+    fn add(mut self, name: str, value: str):
+        if not _is_token(name): panic(tr(f"`{name}` is not a valid header name", f"`{name}` 不能作头部的名字"))
+        self._v.push((name.lower(), if value.bytes().iter().any(b => b < 32 and b != 9): value.replace("\r", " ").replace("\n", " ").replace("\0", " ") else: value.copy()))
+    fn remove(mut self, name: str): self._v.retain((k, _) => not _same(k, name))
+    fn len(self) -> int: self._v.len()
+    fn is_empty(self) -> bool: self._v.is_empty()
+    fn iter(self) -> ref(self) _HeaderIter: _HeaderIter(self._v, 0)
+@view
+@unique
+struct _HeaderIter:
+    _v: ref List[(str, str)]
+    _i: int
+impl Iterator[(ref str, ref str)] for _HeaderIter:
+    fn next(mut self) -> (ref str, ref str)?:
+        if self._i >= self._v.len(): return None
+        let (k, v) = ref self._v[self._i]
+        self._i += 1
+        Some((k, v))
+
+## stored is already in lower case
+## zh: stored 已经是小写
+fn _same(stored: str, name: str) -> bool:
+    if stored.len() != name.len(): return false
+    for i in 0..name.len():
+        let c = name[i]
+        if stored[i] != (if c >= 'A' and c <= 'Z': c + 32 else: c): return false
+    true
+## A name can only consist of these characters
+## zh: 名字只能由这些字符组成
+fn _is_token(s: str) -> bool:
+    for c in s.bytes():
+        if not (c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c >= '0' and c <= '9' or "!#$%&'*+-.^_`|~".bytes().contains(c)): return false
+    not s.is_empty()
+
+struct Request:
+    method: str
+    ## The path, decoded, without the part after `?`
+    ## zh: 路径，已解码，不含 `?` 之后的部分
+    path: str
+    query: Map[str, str]
+    headers: Headers
+    body: List[u8]
+    ## The address of the other side
+    ## zh: 对方地址
+    peer: str
+    fn text(self) -> str: str.from_utf8_lossy(self.body.copy())
+    ## Parses the body as JSON into the given type
+    ## zh: 把内容按 JSON 解析成指定类型
+    fn json[T: FromJson](self) -> T!: json.decode[T](self.text())
+
+struct Response:
+    status: int
+    headers: Headers
+    body: List[u8]
+    fn text(self) -> str: str.from_utf8_lossy(self.body.copy())
+    fn ok(self) -> bool: self.status >= 200 and self.status < 300
+    fn read_json[T: FromJson](self) -> T!: json.decode[T](self.text())
+
+    fn of(status: int, kind: str, own body: List[u8]) -> Self:
+        var h = Headers()
+        h.set("content-type", kind)
+        Self(status, h, body)
+    fn plain(body: str, status: int = 200) -> Self: Response.of(status, "text/plain; charset=utf-8", body.bytes().copy())
+    fn html(body: str, status: int = 200) -> Self: Response.of(status, "text/html; charset=utf-8", body.bytes().copy())
+    fn json[T: ToJson](x: T, status: int = 200) -> Self: Response.of(status, "application/json", json.encode(x).into_bytes())
+    fn not_found() -> Self: Response.plain("404 Not Found", 404)
+    fn redirect(to: str) -> Self:
+        var r = Response.plain("", 302)
+        r.headers.set("location", to)
+        r
+    ## Adds a header
+    ## zh: 再加一个头部
+    fn with_header(own self, name: str, value: str) -> Self:
+        var r = self
+        r.headers.add(name, value)
+        r
+
+fn _reason(status: int) -> ref str:
+    match status:
+        case 200: "OK"
+        case 201: "Created"
+        case 204: "No Content"
+        case 301: "Moved Permanently"
+        case 302: "Found"
+        case 304: "Not Modified"
+        case 400: "Bad Request"
+        case 401: "Unauthorized"
+        case 403: "Forbidden"
+        case 404: "Not Found"
+        case 405: "Method Not Allowed"
+        case 413: "Payload Too Large"
+        case 500: "Internal Server Error"
+        case 503: "Service Unavailable"
+        case _: "Status"
+
+# ---------------------------------------------------------------- 共同部分
+
+## The other side decides how much it sends, so everything needs a limit
+## zh: 对方发来的内容有多大由对方决定，所以都要设上限
+const _MAX_LINE: int = 64 * 1024
+const _MAX_HEADERS: int = 200
+const _MAX_BODY: int = 64 * 1024 * 1024
+
+fn _line(mut s: Stream) -> str!:
+    let Some(l) = s.read_line(_MAX_LINE)? else: raise tr("the connection was closed too early", "连接提前关闭了")
+    l
+fn _read_headers(mut s: Stream) -> Headers!:
+    var h = Headers()
+    while true:
+        let line = _line(mut s)?
+        if line.is_empty(): break
+        if h.len() == _MAX_HEADERS: raise tr("too many headers", "头部太多")
+        let (k, v) = line.split_once(":") ?? ("", "")
+        # 名字前后有空格的头部，不同的程序会有不同的理解，所以一律拒绝
+        if not _is_token(k): raise tr("malformed header", "头部格式有误")
+        h.add(k, v.trim())
+    h
+## Digits only: other programs read `+5` or `1_000` differently
+## zh: 只接受数字：`+5`、`1_000` 这类写法在别的程序眼里是另一个意思
+fn _number(s: str, base: int) -> int!:
+    let digits = not s.is_empty() and s.len() <= 16 and s.bytes().iter().all(c => c >= '0' and c <= '9' or base == 16 and (c | 32) >= 'a' and (c | 32) <= 'f')
+    if not digits: raise tr(f"`{s}` is not a valid length", f"`{s}` 不是合法的长度")
+    int.parse_base(s, base)
+fn _too_large() -> str: tr("the body is too large", "内容太大").copy()
+fn _read_chunked(mut s: Stream, limit: int) -> List[u8]!:
+    var out: List[u8] = []
+    while true:
+        let line = _line(mut s)?
+        let n = _number((line.split(";").next() ?? "").trim(), 16)?
+        if n > limit - out.len(): raise _too_large()
+        if n == 0: break
+        out.append(s.read_exact(n)?)
+        if not _line(mut s)?.is_empty(): raise tr("malformed chunk", "分块格式有误")
+    _ = _read_headers(mut s)?
+    out
+## Reads the body when the headers say how to find its length
+## zh: 头部说明了怎样确定内容的长度时，按它读取内容
+fn _read_body(mut s: Stream, h: Headers, limit: int) -> List[u8]?!:
+    if let Some(t) = h.get("transfer-encoding"):
+        if t.lower() != "chunked": raise tr(f"unsupported transfer encoding `{t}`", f"不支持传输编码 `{t}`")
+        return Ok(Some(_read_chunked(mut s, limit)?))
+    let sizes = h.all("content-length")
+    if sizes.is_empty(): return Ok(None)
+    if sizes.iter().any(x => x != sizes[0]): raise tr("contradictory lengths", "几个长度互相矛盾")
+    let n = _number(sizes[0], 10)?
+    if n > limit: raise _too_large()
+    Ok(Some(s.read_exact(n)?))
+
+# ---------------------------------------------------------------- 客户端
+
+## The parts of an `http://` address
+## zh: `http://` 地址拆成的几部分
+struct Url:
+    host: str
+    port: str
+    ## The path and the query, just as they appear in the request
+    ## zh: 路径和查询，请求里就写成这样
+    path: str
+    fn parse(url: str) -> Url!:
+        let (scheme, rest) = url.split_once("://") ?? ("", url)
+        if scheme.lower() == "https": raise tr("https is not supported yet", "暂不支持 https")
+        if scheme.lower() != "http": raise tr(f"`{url}` is not an http:// address", f"`{url}` 不是 http:// 地址")
+        let i = rest.bytes().iter().position(c => c == '/' or c == '?' or c == '#') ?? rest.len()
+        let host = ref rest[..i]
+        if host.is_empty(): raise tr("the address has no host", "地址里没有主机名")
+        let (h, p) = net.split_address(if host.contains(":") and not host.ends_with("]"): host.copy() else: host + ":80")?
+        Url(h, p, _path_of(rest[i..]))
+    ## Where an address such as `Location` leads when starting from this one
+    ## zh: 从这个地址出发，`Location` 之类的地址指向哪里
+    fn join(self, to: str) -> Url!:
+        let at = self.path.split("?").next() ?? ""
+        if (to.split("/").next() ?? "").contains(":"): return Url.parse(to)
+        if to.starts_with("//"): return Url.parse("http:" + to)
+        let path = if to.starts_with("/"): _path_of(to) elif to.starts_with("?"): _path_of(at + to) else: _path_of(at[..(at.rfind("/") ?? 0) + 1] + to)
+        Url(self.host.copy(), self.port.copy(), path)
+    fn _host(self) -> str: if self.host.contains(":"): f"[{self.host}]" else: self.host.copy()
+## Drops the part after `#`; bytes that cannot appear in a URL become `%XX`
+## zh: 去掉 `#` 之后的部分；不能直接出现在网址里的字节写成 `%XX`
+fn _path_of(s: str) -> str:
+    let s = s.split("#").next() ?? ""
+    var out = if s.starts_with("/"): "" else: "/"
+    for c in s.chars():
+        if c > ' ' and c < '\x7F' and c not in "\"<>\\^`{|}": out.push(c)
+        else: for b in str(c).bytes(): out += f"%{b:02X}"
+    out
+
+## Sends a request. GET and HEAD follow redirects; `timeout` is the longest wait for the connection and for each piece of data
+## zh: 发送请求。GET 与 HEAD 会跟随重定向；`timeout` 是建立连接和每次等待数据的最长时间
+fn request(method: str, url: str, body: List[u8] = [], headers: Headers = Headers(), timeout: Duration = Duration.of_nanos(30000000000)) -> Response!:
+    if not _is_token(method): raise tr(f"`{method}` is not a valid method", f"`{method}` 不是合法的方法")
+    var u = Url.parse(url)?
+    var extra = headers.copy()
+    for _ in 0..10:
+        let host = u._host()
+        var s = net.connect(f"{host}:{u.port}", timeout)?
+        s.set_timeout(timeout)
+        let shown = extra.get("host").copy() ?? (if u.port == "80": host else: f"{host}:{u.port}")
+        s.write(f"{method} {u.path} HTTP/1.1\r\nHost: {shown}\r\nConnection: close\r\n")?
+        for k, v in extra: if k not in ["host", "connection", "content-length"]: s.write(f"{k}: {v}\r\n")?
+        if not body.is_empty() or method in ["POST", "PUT", "PATCH"]: s.write(f"Content-Length: {body.len()}\r\n")?
+        s.write("\r\n")?
+        # 服务器可能没等读完内容就已经回答并关闭了连接，所以先不管写入失败
+        let sent = s.write_bytes(body)
+        var (status, h) = (0, Headers())
+        while status < 200:
+            let line = _line(mut s)?
+            let parts: List[ref str] = line.split(" ").collect()
+            if parts.len() < 2 or not parts[0].starts_with("HTTP/1."): raise tr("the server did not answer with HTTP", "服务器的回答不是 HTTP")
+            (status, h) = (int.parse(parts[1])?, _read_headers(mut s)?)
+            if status == 101: break
+        if method in ["GET", "HEAD"] and status in [301, 302, 303, 307, 308]:
+            if let Some(to) = h.get("location"):
+                let next = u.join(to)?
+                # 密码和登录状态只给原来的服务器
+                if next.host != u.host or next.port != u.port: for k in ["authorization", "cookie", "host"]: extra.remove(k)
+                u = next
+                continue
+        if method == "HEAD" or status in [101, 204, 304]: return Response(status, h, [])
+        let data = _read_body(mut s, h, int.max_value())?
+        sent?
+        return Response(status, h, match own data:
+            case Some(d): d
+            case None: s.read_bytes()?
+        )
+    raise tr("too many redirects", "重定向次数太多")
+fn get(url: str) -> Response!: request("GET", url)
+fn post(url: str, body: str, kind: str = "text/plain; charset=utf-8") -> Response!:
+    var h = Headers()
+    h.set("content-type", kind)
+    request("POST", url, body.bytes(), h)
+fn post_json[T: ToJson](url: str, x: T) -> Response!: post(url, json.encode(x), "application/json")
+
+# ---------------------------------------------------------------- 服务器
+
+fn _parse_query(q: str) -> Map[str, str]:
+    var m: Map[str, str] = {}
+    for part in q.split("&"):
+        if part.is_empty(): continue
+        match part.split_once("="):
+            case Some((k, v)): m[encoding.url_decode(k)] = encoding.url_decode(v)
+            case None: m[encoding.url_decode(part)] = "".copy()
+    m
+## Reads a request, and whether to keep the connection afterwards
+## zh: 读一个请求，以及之后要不要保留连接
+fn _read_request(mut s: Stream) -> (Request, bool)!:
+    var line = _line(mut s)?
+    # 有的客户端会在上一个请求之后多发一个换行
+    if line.is_empty(): line = _line(mut s)?
+    let parts: List[ref str] = line.split(" ").collect()
+    if parts.len() != 3 or not _is_token(parts[0]) or not parts[2].starts_with("HTTP/1."): raise tr("malformed request", "请求格式有误")
+    let h = _read_headers(mut s)?
+    let wish = (h.get("connection") ?? "").lower()
+    # HTTP/1.0 默认用完就关闭。两种长度都给出时，别的程序可能有另一种理解，所以这条连接不再使用
+    let keep = if parts[2] == "HTTP/1.0": wish == "keep-alive" else: not wish.contains("close")
+    let keep = keep and (h.get("transfer-encoding").is_none() or h.get("content-length").is_none())
+    if (h.get("expect") ?? "").lower() == "100-continue": s.write("HTTP/1.1 100 Continue\r\n\r\n")?
+    let body = _read_body(mut s, h, _MAX_BODY)? ?? []
+    let (path, query) = parts[1].split_once("?") ?? (parts[1], "")
+    Ok((Request(parts[0].copy(), encoding.url_decode(path.replace("+", "%2B")), _parse_query(query), h, body, s.peer()), keep))
+fn _write_response(mut s: Stream, r: Response, head: bool, keep: bool) -> ()!:
+    let date = time.utc_now().format("%a, %d %b %Y %H:%M:%S GMT")
+    s.write(f"HTTP/1.1 {r.status} {_reason(r.status)}\r\nDate: {date}\r\nConnection: {(if keep: "keep-alive" else: "close")}\r\n")?
+    let empty = r.status < 200 or r.status == 204 or r.status == 304
+    if not empty: s.write(f"Content-Length: {r.body.len()}\r\n")?
+    for k, v in r.headers: if k not in ["connection", "content-length", "transfer-encoding", "date"]: s.write(f"{k}: {v}\r\n")?
+    s.write("\r\n")?
+    if not head and not empty: s.write_bytes(r.body)?
+    s.flush()
+fn _connection(mut s: Stream, handler: fn(Request) -> Response, crowded: fn() -> bool) -> ()!:
+    while true:
+        # 空闲的连接占着线程，所以等下一个请求的时间短一些；没有请求就安静地关闭
+        s.set_timeout(Duration.of_nanos(10000000000))
+        if s.at_end()?: return
+        s.set_timeout(Duration.of_nanos(30000000000))
+        let (req, keep) = match own _read_request(mut s):
+            case Ok(r): r
+            case Err(e):
+                _ = _write_response(mut s, Response.plain(str(e), 400), false, false)
+                return
+        let r = handler(req)
+        let keep = keep and (r.headers.get("connection") ?? "").lower() != "close" and not crowded()
+        _write_response(mut s, r, req.method == "HEAD", keep)?
+        if not keep: return
+
+## Serves at an address and never returns. `threads` threads handle requests at the same time.
+##
+## A panic in `handler` ends the whole program, so handle problems caused by the request with `Result` and answer 400
+## zh: 在地址上提供服务，一直运行。`threads` 个线程同时处理请求。
+##
+## `handler` 里 panic 会结束整个程序，所以请求内容引起的问题请用 `Result` 处理，回答 400
+@parallel
+fn serve(addr: str, handler: fn(Request) -> Response, threads: int = 32) -> ()!:
+    let l = net.listen(addr)?
+    serve_on(l, handler, threads)
+## Like `serve`, but with an existing listener; when `limit` is above 0, returns after that many connections
+## zh: 与 `serve` 相同，但使用已经建立的监听；`limit` 大于 0 时处理这么多条连接后返回
+@parallel
+fn serve_on(l: Listener, handler: fn(Request) -> Response, threads: int = 32, limit: int = 0):
+    let left = thread.Atomic(limit)
+    let busy = thread.Atomic(0)
+    thread.par_for(threads, _ =>
+        while limit == 0 or left.add(-1) > 0:
+            match own l.accept():
+                case Ok(c):
+                    var c = c
+                    _ = busy.add(1)
+                    # 每个线程都有连接时，回答之后就关闭，让给排队的客户端
+                    _ = _connection(mut c, handler, () => busy.get() >= threads)
+                    _ = busy.add(-1)
+                case Err(e):
+                    eprint(e)
+                    time.sleep(Duration.of_nanos(50000000))
+    , threads)

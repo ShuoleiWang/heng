@@ -1,0 +1,49 @@
+# Three conventions: look, modify, take.
+#
+#   fn f(x: T)       look: a read-only borrow, called as f(x)
+#   fn f(mut x: T)   modify: changes the original, called as f(mut x)
+#   fn f(own x: T)   take: the value moves in, and the caller can no longer use it
+#
+# There are no lifetime annotations. The compiler checks that a borrow never outlives the value.
+
+struct Playlist:
+    title: str
+    songs: List[str]
+
+    ## Looks: nothing is copied or changed
+    fn longest(self) -> ref str?:
+        self.songs.iter().max_by(s => s.len())
+
+    ## Modifies: the caller can see the `mut`
+    fn add(mut self, song: str):
+        self.songs.push(song.copy())
+
+    ## Takes: the playlist is gone afterwards
+    fn into_songs(own self) -> List[str]: self.songs
+
+fn shout(mut words: List[str]):
+    for w in mut words: w.push_str("!")
+
+fn count_and_drop(own words: List[str]) -> int:
+    # words ends here, and its memory is freed at once; there is no garbage collection
+    words.len()
+
+fn main():
+    var list = Playlist("Night", [])
+    list.add("Serenade")
+    list.add("Clair de lune")
+    print(list.longest() ?? "(empty)")
+
+    var songs = list.into_songs()
+    # list has been taken, so list.add(..) would now be compile error E0400
+    shout(mut songs)
+    print(songs)
+
+    # A deep copy costs something, so it has to be written
+    let backup = songs.copy()
+    print(count_and_drop(own songs), backup.len())
+
+    # Plain values (without resources) are copied freely
+    let a = (1, 2.5)
+    let b = a
+    print(a, b)

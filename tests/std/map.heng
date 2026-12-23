@@ -1,0 +1,73 @@
+import std.random
+
+test "映射：读写与删除":
+    var m = {"a": 1, "b": 2}
+    assert m.insert("a", 5) == Some(1) and m.insert("c", 3) == None and m.len() == 3
+    m["d"] = 4
+    m["a"] += 1
+    assert m["a"] == 6 and m.get("x") == None and m.get("b") == Some(2) and "c" in m and not m.contains("x")
+    if let Some(v) = m.get_mut("b"): v = 20
+    assert m.get_mut("zz").is_none() and m.remove("a") == Some(6) and m.remove("a") == None
+    # 遍历次序就是加入的次序；删掉再加入的排在最后
+    m["a"] = 1
+    assert m.keys().map(k => k.copy()).collect().join("") == "bcda" and m.values().collect() == [20, 3, 4, 1]
+    m.retain((_, v) => v != 3)
+    assert str(m) == "{\"b\": 20, \"d\": 4, \"a\": 1}" and m.len() == 3
+    for v in m.values_mut(): v *= 2
+    for k, v in mut m: if k == "d": v = 0
+    assert m == {"a": 2, "d": 0, "b": 40} and m != {"a": 2, "d": 0} and m != {"a": 2, "d": 0, "b": 41}
+    m.extend({"d": 9, "e": 8})
+    assert m["d"] == 9 and m.len() == 4 and m.copy() == m
+    m.clear()
+    assert m.is_empty() and m.get("d") == None and str(m) == "{}" and Map[int, int].with_capacity(100).is_empty()
+
+test "映射：没有就先放入":
+    var counts: Map[char, int] = {}
+    for c in "hello": counts.entry(c, 0) += 1
+    assert counts == {'h': 1, 'e': 1, 'l': 2, 'o': 1}
+    var groups: Map[int, List[str]] = {}
+    for w in ["a", "bb", "c"]: groups.entry_with(w.len(), () => []).push(w.copy())
+    assert groups == {1: ["a", "c"], 2: ["bb"]}
+    var sum = 0
+    for k, v in own groups: sum += k * v.len()
+    assert sum == 4
+
+test "映射：随机操作与逐个查找的写法一致，也不多不少地释放":
+    var rng = random.Rng(9)
+    let s = Shared(0)
+    var m: Map[str, Shared[int]] = {}
+    var model: List[str] = []
+    for step in 0..20000:
+        let k = f"k{rng.int(0..300)}"
+        let at = model.index_of(k)
+        match rng.int(0..10):
+            case 0..5:
+                assert m.insert(k.copy(), s.copy()).is_some() == at.is_some()
+                if at.is_none(): model.push(k.copy())
+            case 5..9:
+                assert m.remove(k).is_some() == at.is_some()
+                if let Some(i) = at: _ = model.remove(i)
+            case _ if step % 500 == 0:
+                m.retain((k, _) => k.len() < 4)
+                model.retain(k => k.len() < 4)
+            case _: assert m.contains(k) == at.is_some()
+        assert m.len() == model.len() and s.count() == model.len() + 1
+    assert m.keys().map(k => k.copy()).collect() == model and model.len() > 20
+    m.clear()
+    assert s.count() == 1
+
+test "集合":
+    var s = {3, 1, 2}
+    assert s.add(4) and not s.add(1) and s.remove(3) and not s.remove(3) and s.len() == 3 and str(s) == "{1, 2, 4}"
+    let t = {2, 4, 6}
+    assert s | t == {1, 2, 4, 6} and s & t == {2, 4} and s - t == {1} and s.union(t) == t | s and s.intersect(t) == t & s and s.difference(t) != t - s
+    assert {2, 4}.is_subset(t) and not s.is_subset(t) and {1, 2} == {2, 1} and {1} != {2} and 6 in t
+    let none: Set[int] = {}
+    assert none.is_empty() and none.is_subset(s) and str(none) == "Set()" and none | s == s
+    assert [x for x in own s].sorted() == [1, 2, 4]
+
+test "可以作键的类型":
+    let pairs = {(1, "a"): 1, (1, "b"): 2}
+    assert pairs[(1, "b")] == 2 and pairs.get((2, "a")) == None
+    let lists = {[1, 2]: "x", [1]: "y"}
+    assert lists[[1]] == "y" and {Some(1): 1, None: 0}[None] == 0 and {1.5, 0.0, -0.0}.len() == 2 and {'a', 'b', 'a'}.len() == 2 and {true: 1}[true] == 1

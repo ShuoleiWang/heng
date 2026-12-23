@@ -1,0 +1,17 @@
+struct P:
+    x: int
+    y: float
+
+fn f(a: int) -> str: "x"
+
+fn main():
+    let p = P(1, 2.0)
+    let a: int = "s"  # error: E0308
+    let b = p.z  # error: E0330
+    let c = f("1")  # error: E0308
+    let d = f(1, 2)  # error: E0336
+    let e = 1 + 2.5
+    let g = p.x + p.y
+    print(a, b, c, d, e, g, undefined_name)  # error: E0230
+    if p.x: pass  # error: E0313
+    for q in 5: print(q)  # error: E0315

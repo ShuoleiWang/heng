@@ -1,0 +1,49 @@
+# A to-do list for the command line.
+#   heng run -- add Write the docs --priority high --tag work
+#   heng run -- list
+#   heng run -- done 1
+import std.args
+import std.os
+from store import Store, Priority
+
+fn show(s: Store, all: bool):
+    var n = 0
+    for t in s.sorted():
+        if t.done and not all: continue
+        let mark = if t.done: "✓" else: " "
+        let level = match t.priority:
+            case High: "!"
+            case Normal: " "
+            case Low: "·"
+        let tags = t.tags.iter().map(x => f" #{x}").join("")
+        print(f"[{mark}] {t.id:>3} {level} {t.title}{tags}")
+        n += 1
+    if n == 0: print("nothing to do")
+
+fn main() -> ()!:
+    let a = args.Spec("todo", "A to-do list for the command line")
+        .option("file", "f", "where the list is kept", "todo.json")
+        .option("priority", "p", "low, normal or high", "normal")
+        .option("tag", "t", "tags, separated by commas", "")
+        .flag("all", "a", "list finished tasks too")
+        .positional("command", "add TITLE | done ID | remove ID | list", "list")
+        .rest("args", "arguments of the command")
+        .parse()
+    let file = a.get("file")
+    var s = Store.load(file)?
+    let first = () => a.rest().get(0) ?? raise "this command needs an argument"
+    match a.get("command"):
+        case "list": show(s, a.flag("all"))
+        case "add":
+            let tags = a.get("tag").split(",").filter(t => t != "").map(t => t.copy()).collect()
+            let id = s.add(a.rest().join(" "), Priority.parse(a.get("priority"))?, tags)
+            s.save(file)?
+            print(f"added task {id}")
+        case "done":
+            s.finish(int.parse(first()?)?)?
+            s.save(file)?
+        case "remove":
+            let t = s.remove(int.parse(first()?)?)?
+            s.save(file)?
+            print(f"removed: {t.title}")
+        case other: raise f"unknown command `{other}`; see --help"

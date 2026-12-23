@@ -1,0 +1,120 @@
+## Random numbers. Do not use them for passwords or keys; that is what `random.secure_bytes` is for.
+##
+##     random.int(1..7)          # roll a die
+##     random.choice(names)
+##     var rng = Rng(42)         # with a fixed seed, the results are reproducible
+## zh: 随机数。不要用来生成密码或密钥，那种场合请用 `random.secure_bytes`。
+##
+##     random.int(1..7)          # 掷骰子
+##     random.choice(names)
+##     var rng = Rng(42)         # 固定种子，结果可以重现
+from std.core.panic import tr
+from std.core.intrinsics import mul_hi, float_from_bits
+from std.thread import Mutex
+import std.math
+
+extern fn rt_random_u64() -> u64
+
+## A random number generator (xoshiro256++)
+## zh: 随机数发生器（xoshiro256++）
+@unique
+struct Rng:
+    _a: u64
+    _b: u64
+    _c: u64
+    _d: u64
+    ## The same seed always gives the same sequence
+    ## zh: 同样的种子总是产生同样的序列
+    fn new(seed: int) -> Self:
+        var s = seed as u64
+        let next = (k: int) =>
+            var z = s +% (k as u64) *% 0x9E3779B97F4A7C15
+            z = (z ^ (z >> 30)) *% 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) *% 0x94D049BB133111EB
+            z ^ (z >> 31)
+        Self(next(1), next(2), next(3), next(4))
+    ## Takes a random seed from the system
+    ## zh: 用系统提供的随机种子创建
+    fn from_system() -> Self: unsafe: Self(rt_random_u64(), rt_random_u64(), rt_random_u64(), rt_random_u64() | 1)
+    ## 64 random bits
+    ## zh: 64 个随机位
+    fn bits(mut self) -> u64:
+        let r = (self._a +% self._d).rotate_left(23) +% self._a
+        let t = self._b << 17
+        self._c ^= self._a
+        self._d ^= self._b
+        self._b ^= self._c
+        self._a ^= self._d
+        self._c ^= t
+        self._d = self._d.rotate_left(45)
+        r
+    ## A uniform integer in the range, without the upper bound: `rng.int(0..10)`
+    ## zh: 范围内的均匀整数，不含上界：`rng.int(0..10)`
+    @track_caller
+    fn int(mut self, r: Range) -> int:
+        if r.end <= r.start: panic(tr("the range is empty", "范围是空的"))
+        let n = (r.end as u64) -% (r.start as u64)
+        # Lemire 的无偏方法
+        var x = self.bits()
+        var lo = x *% n
+        if lo < n:
+            let t = (0 -% n) % n
+            while lo < t:
+                x = self.bits()
+                lo = x *% n
+        ((r.start as u64) +% mul_hi(x, n)) as int
+    ## A uniform number in [0, 1)
+    ## zh: [0, 1) 内的均匀小数
+    fn float(mut self) -> float: float_from_bits(self.bits() >> 12 | 0x3FF0000000000000) - 1.0
+    ## True with probability p
+    ## zh: 以概率 p 返回 true
+    fn chance(mut self, p: float) -> bool: self.float() < p
+    fn bool(mut self) -> bool: self.bits() & 1 == 1
+    ## The normal distribution
+    ## zh: 正态分布
+    fn normal(mut self, mean: float = 0.0, stddev: float = 1.0) -> float:
+        let u = 1.0 - self.float()
+        mean + stddev * (-2.0 * math.ln(u)).sqrt() * math.cos(math.TAU * self.float())
+    ## A random element; panics when the list is empty
+    ## zh: 随机挑一个元素；列表为空时 panic
+    @track_caller
+    fn choice[T](mut self, xs: List[T]) -> ref(xs) T: xs[self.int(0..xs.len())]
+    ## Shuffles the list
+    ## zh: 打乱顺序
+    fn shuffle[T](mut self, mut xs: List[T]):
+        var i = xs.len() - 1
+        while i > 0:
+            xs.swap(i, self.int(0..i + 1))
+            i -= 1
+    ## k random elements without repetition
+    ## zh: 不重复地随机取 k 个
+    @track_caller
+    fn sample[T: Copy](mut self, xs: List[T], k: int) -> List[T]:
+        if k > xs.len(): panic(tr("the sample is larger than the list", "要取的个数超过了列表长度"))
+        var at = [i for i in 0..xs.len()]
+        for i in 0..k: at.swap(i, self.int(i..xs.len()))
+        [xs[i].copy() for i in at[..k]]
+
+const _GLOBAL: Mutex[Rng] = Mutex(Rng.from_system())
+
+@track_caller
+fn int(r: Range) -> int: _GLOBAL.lock().int(r)
+fn float() -> float: _GLOBAL.lock().float()
+fn chance(p: float) -> bool: _GLOBAL.lock().chance(p)
+fn bool() -> bool: _GLOBAL.lock().bool()
+fn normal(mean: float = 0.0, stddev: float = 1.0) -> float: _GLOBAL.lock().normal(mean, stddev)
+@track_caller
+fn choice[T](xs: List[T]) -> ref T: xs[int(0..xs.len())]
+fn shuffle[T](mut xs: List[T]): _GLOBAL.lock().shuffle(mut xs)
+@track_caller
+fn sample[T: Copy](xs: List[T], k: int) -> List[T]: _GLOBAL.lock().sample(xs, k)
+## Random bytes fit for keys, straight from the operating system
+## zh: 适合用于密钥的随机字节，直接来自操作系统
+fn secure_bytes(n: int) -> List[u8]:
+    var out = List[u8].with_capacity(n)
+    while out.len() < n:
+        var x = unsafe: rt_random_u64()
+        for _ in 0..(n - out.len()).min(8):
+            out.push((x & 0xFF) as u8)
+            x >>= 8
+    out

@@ -1,0 +1,7 @@
+fn version() -> ref str: "1.0"
+
+fn bad() -> ref str:
+    let s = "a" + "b"
+    s  # error: E0404
+
+fn main(): print(bad(), version())

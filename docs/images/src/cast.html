@@ -1,0 +1,28 @@
+<!DOCTYPE html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Noto+Sans+SC:wght@400;500;700;900&display=swap">
+<style>
+*{box-sizing:border-box;margin:0;font-variant-ligatures:none}
+body{background:#17130f;width:1280px;height:616px;overflow:hidden;color:#f4eee4}
+#bar{height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 40px;font:900 30px "Noto Sans SC"}
+#bar.s0{background:#f4eee4;color:#17130f}#bar.s1{background:#d2351d;color:#fff}#bar.s2{background:#f3b72f;color:#17130f}
+#bar b{display:flex;gap:10px}#bar i{width:13px;height:13px;border:2.5px solid currentColor}#bar i.on{background:currentColor}
+#out{padding:26px 40px;font:20px/29px "JetBrains Mono","Noto Sans SC";white-space:pre}
+#out .w{display:inline-block;width:2ch;text-align:center;font-style:normal;font-family:"Noto Sans SC"}
+.l{height:29px}.p{color:#f3b72f;font-weight:700}.cur{background:#f4eee4;color:#17130f}
+.k{color:#ff8a6e}.s{color:#f3c65c}.n{color:#a8d4a0}.f{color:#fff;font-weight:700}
+mark{background:#f3b72f;color:#17130f;border-radius:2px}
+.b{font-weight:700}.c31{color:#ff705a}.c32{color:#9ccf8f}.c33{color:#f3b72f}.c34{color:#8ab8f5}.c36{color:#86d3cb}.dim{opacity:.62}
+.rule{height:29px;position:relative}.rule:after{content:"";position:absolute;left:0;right:0;top:14px;border-top:1px solid #5b5349}
+</style></head><body><div id="bar"></div><div id="out"></div><script>
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const cells=s=>[...s].map(c=>c.codePointAt(0)>0x2e7f?`<i class="w">${c}</i>`:esc(c)).join('');
+const KW=/^(fn|def|let|var|for|in|if|else|return|struct|mut|and|or|print|ref)$/;
+const toks=s=>(s.match(/f?"[^"]*"|f?'[^']*'|\w+|\s+|[^\w\s]/g)||[]).flatMap(t=>/^f["']/.test(t)?t.split(/(\{[^}]*\})/).filter(x=>x).flatMap(x=>x[0]=='{'?x.match(/\w+|[^\w\s]/g):[{lit:x}]):[t]);
+const str=t=>t.lit??t;
+const cls=(t,next)=>t.lit||/^["']/.test(t)?'s':KW.test(t)?'k':/^\d/.test(t)?'n':next=='('?'f':'';
+const lcs=(a,b)=>{const m=a.length,n=b.length,d=Array.from({length:m+1},()=>Array(n+1).fill(0));for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--)d[i][j]=a[i]==b[j]?d[i+1][j+1]+1:Math.max(d[i+1][j],d[i][j+1]);const keep=new Set;let i=0,j=0;while(i<m&&j<n){if(a[i]==b[j]){keep.add(j);i++;j++}else if(d[i+1][j]>=d[i][j+1])i++;else j++}return keep};
+const code=(src,old)=>src.split('\n').map((l,i)=>{const t=toks(l),keep=old?lcs(toks(old.split('\n')[i]||'').map(str),t.map(str)):null;return `<div class="l">${t.map((x,j)=>{const c=cls(x,t[j+1]);return keep&&!keep.has(j)&&str(x).trim()?`<mark>${cells(str(x))}</mark>`:`<span class="${c}">${cells(str(x))}</span>`}).join('')}</div>`}).join('');
+const ansi=s=>s.replace(/\n$/,'').split('\n').map(l=>{let c='',o='';for(const p of l.split(/(\x1b\[[\d;]*m)/)){const m=p.match(/^\x1b\[([\d;]*)m$/);if(m)c=(m[1]||'0').split(';').map(x=>x=='0'?'':x=='1'?'b':x=='2'?'dim':'c'+x).join(' ');else if(p)o+=`<span class="${c}">${cells(p)}</span>`}return `<div class="l">${o}</div>`}).join('');
+const cmd=(s,cur)=>`<div class="l"><span class="p">$ </span>${esc(s)}${cur?'<span class="cur"> </span>':''}</div>`;
+window.show=({scene,cap,html})=>{document.getElementById('bar').className='s'+scene;document.getElementById('bar').innerHTML=`<span>${cap}</span><b>${[0,1,2].map(i=>`<i class="${i==scene?'on':''}"></i>`).join('')}</b>`;document.getElementById('out').innerHTML=html};
+</script></body></html>

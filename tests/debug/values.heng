@@ -1,0 +1,77 @@
+# 各种类型的值在调试器里的样子
+from std.collections import Deque
+
+enum Shape:
+    Dot
+    Circle(at: Point, r: float)
+    Path(List[Point])
+
+struct Point:
+    x: float
+    y: float
+    fn scaled(self, k: float) -> Point:
+        let nx = self.x * k
+        Point(nx, self.y * k)
+
+enum Color: Red, Green, Blue
+
+struct Node:
+    name: str
+    kids: List[Node]
+    next: Box[Node]?
+
+fn area(s: Shape, scale: int, own tag: str) -> float:
+    let k = scale * 2
+    match s:
+        case Dot: 0.0
+        case Circle(p, r):
+            let a = 3.14 * r * r
+            print(p, a, tag)
+            a * float(k)
+        case Path(ps):
+            var n = 0
+            for p in ps:
+                let d = p.scaled(2.0)
+                n += int(d.x)
+            float(n)
+
+fn risky(n: int) -> int!:
+    if n > 3: raise f"太大：{n}"
+    n * 2
+
+fn edit(mut xs: List[int], mut p: Point):
+    xs.push(9)
+    p.x += 1.0
+    print(xs.len(), p.x)
+
+fn main():
+    let name = "衡\n\"引号\""
+    var xs = [3, 1, 2]
+    let m = {"a": 1, "b": 2}
+    let c = Color.Green
+    let opt: int? = Some(5)
+    let none: str? = None
+    var p = Point(3.0, 4.0)
+    let t = (1, "two", 3.5, 'x')
+    let node = Node("root", [Node("kid", [], None)], Some(Box(Node("next", [], None))))
+    let bytes = [1u8, 255]
+    let small: i8 = -3
+    let half = 0.5f32
+    let ok = risky(1)
+    let bad = risky(7)
+    let first = ref node.kids[0]
+    let boxed = Box(Point(1.5, -2.0))
+    let shared = Shared([1, 2])
+    let set = {'a', 'b'}
+    let r = 2..10
+    var dq = Deque[int]()
+    dq.push(1)
+    dq.push_front(0)
+    let f = (a: int) => a + xs.len()
+    let empty: List[int] = []
+    print(name, small, half, f(1), first.name, bad.is_ok(), ok.is_ok())
+    xs.push(4)
+    print(area(Shape.Circle(p, 2.0), 3, "t".copy()))
+    print(area(Shape.Path([p, p.scaled(3.0)]), 1, "u".copy()))
+    edit(mut xs, mut p)
+    print(m, c, opt, none, t, bytes, boxed.x, shared.len(), set.len(), r, dq.len(), empty)

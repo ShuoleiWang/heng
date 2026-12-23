@@ -1,0 +1,14 @@
+# 把迭代器当成现成的列表来用：提示先收起来
+fn main():
+    let xs = [1, 2]
+    print("a b".split(" ")[0])  # error: E0332
+    print("a b".split(" ").len())  # error: E0327
+    print("a b".split(" "))  # error: E0305
+    print(f"{xs.iter().map(x => x + 1)}")  # error: E0305
+    print(xs.iter() == xs.iter())  # error: E0305
+    print(xs.iter().map(x => x + 1) == [2, 3])  # error: E0345
+    print(3 in xs.iter())  # error: E0344
+    let ys: List[int] = xs.iter().map(x => x + 1)  # error: E0308
+    let zs: Set[int] = xs.iter().map(x => x + 1)  # error: E0308
+    xs.iter().map(x => x + 1).sort()  # error: E0327
+    print(ys, zs, xs.iter().map(x => x + 1) + [3])  # error: E0317

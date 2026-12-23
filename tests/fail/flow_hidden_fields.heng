@@ -1,0 +1,31 @@
+# 字段的类型里写着放借用的 `Cell`
+
+trait HasCell34[T]:
+    fn cell(self) -> Shared[Cell[T]]
+struct App34:
+    c: Shared[Cell[List[ref str]]]  # error: E0412
+impl HasCell34[List[ref str]] for App34:
+    fn cell(self) -> Shared[Cell[List[ref str]]]: self.c.copy()
+fn wire34[H: HasCell34[T], T](h: H, own v: T): h.cell().set(v)
+fn main34():
+    let a = App34(Shared(Cell([])))
+    if true:
+        let s = "x".repeat(30)
+        wire34(a, [ref s])
+    a.c.with((mut z) => print(z))
+
+struct App39:
+    c: Shared[Cell[List[ref str]]]  # error: E0412
+    s: List[ref str]
+fn f39(a: App39): a.c.set([ref a.s[0]])
+fn g39(a: App39): a.c.with((mut z) => z.push(a.s[0]))
+fn main39():
+    let k: Shared[Cell[List[ref str]]] = Shared(Cell([]))
+    if true:
+        let x = "x".repeat(30)
+        g39(App39(k.copy(), [ref x]))
+    k.with((mut z) => print(z))
+
+fn main():
+    main34()
+    main39()

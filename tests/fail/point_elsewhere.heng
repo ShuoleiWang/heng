@@ -1,0 +1,19 @@
+# 想让变量指向借来的值，声明的时候就要写 `ref`
+struct Node:
+    value: int
+    next: Box[Node]?
+fn same[T](own x: T) -> T: x
+fn last(head: Node) -> ref Node:
+    var cur = head
+    while let Some(n) = cur.next: cur = ref *n  # error: E0308
+    cur
+fn longest(words: List[str]) -> str:
+    var best = ""
+    for w in words:
+        if w.len() > best.len(): best = ref w  # error: E0308
+    var other = same(ref words[0])
+    other = ref words[1]  # error: E0308
+    var n = 1
+    n = ref words.len()  # error: E0308
+    print(other, n)
+    best.copy()

@@ -1,0 +1,16 @@
+# 属性写错地方或缺少内容
+@link  # error: E0244
+extern fn a() -> int
+@link("-Wl,evil")  # error: E0244
+extern fn b() -> int
+@symbol("a b")  # error: E0244
+extern fn c() -> int
+@link("z")  # error: E0242
+fn d() -> int: 1
+@unique  # error: E0242
+fn e() -> int: 1
+@thread  # error: E0242
+struct F
+@simbol("x")  # error: E0242
+extern fn g() -> int
+fn main(): print(F(), d(), e())

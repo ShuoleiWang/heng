@@ -1,0 +1,9 @@
+{
+  "main": { "prefix": "main", "body": ["fn main():", "    $0"], "description": "程序入口" },
+  "错误处理的 main": { "prefix": "main!", "body": ["fn main() -> ()!:", "    $0"], "description": "可以使用 ? 的程序入口" },
+  "test": { "prefix": "test", "body": ["test \"${1:说明}\":", "    assert $0"], "description": "测试" },
+  "match": { "prefix": "match", "body": ["match ${1:值}:", "    case ${2:模式}: $0", "    case _: pass"], "description": "分支" },
+  "let else": { "prefix": "letelse", "body": ["let ${1:Some(x)} = ${2:值} else: ${3:return}", "$0"], "description": "取出内容，否则离开" },
+  "Drop": { "prefix": "drop", "body": ["impl Drop for ${1:类型}:", "    fn drop(mut self):", "        $0"], "description": "离开作用域时的清理" },
+  "Show": { "prefix": "show", "body": ["impl Show for ${1:类型}:", "    fn show(self, mut f: Formatter):", "        f.write(f\"$0\")"], "description": "自定义显示方式" }
+}

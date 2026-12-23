@@ -1,0 +1,24 @@
+# 大写开头的名字：在 let、for、闭包参数里是新变量，在 match 里指已有的变体或常量
+const MAX = 3
+enum Color:
+    Red
+    Blue
+
+fn f(n: int, c: Color) -> int:
+    let N = 5
+    let r = match n:
+        case MAX: 1
+        case N: 2  # error: E0354
+        case Q: 4  # error: E0230
+        case _: 3
+    let MAX = 4  # error: E0354
+    let None = 5  # error: E0354
+    match c:
+        case Red: r + N
+        case Bleu: 0  # error: E0354
+        case Blue: 0
+fn g(a: [int], b: [u8; 4]) -> int: a.len() + b.len()  # error: E0125
+fn main():
+    let zs: [int; 2] = [1, 2]  # error: E0125
+    let z = [0; 4]  # error: E0125
+    print(zs, f(1, Color.Red), g(z, []))

@@ -1,0 +1,108 @@
+## The core traits: what the syntax of the language expects of ordinary types.
+## zh: 核心 trait：语言语法与普通类型之间的约定。
+
+## Writes a value as text. `print`, `str(x)` and f-strings all rely on it. Derived automatically.
+## zh: 把值写成文本。`print`、`str(x)` 和 f-string 都靠它。自动派生。
+trait Show:
+    fn show(self, mut f: Formatter)
+
+## Equality, for `==` and `!=`. Derived automatically.
+## zh: 相等比较，对应 `==` 和 `!=`。自动派生。
+trait Eq:
+    fn eq(self, other: Self) -> bool
+
+## Total order, for `<` `<=` `>` `>=`. Returns a negative number, 0 or a positive number. Derived automatically.
+## zh: 全序比较，对应 `<` `<=` `>` `>=`。返回负数、0 或正数。自动派生。
+trait Ord(Eq):
+    fn cmp(self, other: Self) -> int
+
+## Can be a key of a Map or an element of a Set. Derived automatically.
+## zh: 可以作为 Map 的键、Set 的元素。自动派生。
+trait Hash(Eq):
+    fn hash(self, mut h: Hasher)
+
+## A deep copy. Copying costs something, so it has to be written: `x.copy()`. Derived automatically.
+## zh: 深拷贝。拷贝有代价，所以必须写出来：`x.copy()`。自动派生。
+trait Copy:
+    fn copy(self) -> Self
+
+## Plain data: copying the bits is a correct copy, so it is copied automatically on assignment and in calls. Decided by the compiler.
+## zh: 朴素数据：按位复制就是正确的拷贝，因此赋值、传参时自动复制。由编译器判断。
+trait Plain
+
+## What to clean up at the end of the scope (closing files, releasing locks...).
+## zh: 离开作用域时要做的清理（关文件、放锁……）。
+trait Drop:
+    fn drop(mut self)
+
+## A value that can be handed to another thread: nothing in it is limited to one thread, and it holds no borrows. Decided by the compiler.
+## zh: 可以交给另一个线程的值：里面没有只能在一个线程里用的东西，也不带借用。由编译器判断。
+trait Send
+
+## A value that several threads can look at together. Like `Send`, but it may hold borrows, because functions such as `thread.par_map` wait for all their threads. Decided by the compiler.
+## zh: 可以让几个线程同时看的值：和 `Send` 一样，但可以带着借用，因为 `thread.par_map` 之类的函数会等全部线程结束。由编译器判断。
+trait Share
+
+## A smart pointer: `.` and indexing go through it automatically.
+## zh: 智能指针：`.` 和下标会自动穿过它。
+trait Deref[T]:
+    fn deref(self) -> ref T
+trait DerefMut[T](Deref[T]):
+    fn deref_mut(mut self) -> mut T
+
+trait Add[Rhs = Self, Out = Self]:
+    fn add(self, other: Rhs) -> Out
+trait Sub[Rhs = Self, Out = Self]:
+    fn sub(self, other: Rhs) -> Out
+trait Mul[Rhs = Self, Out = Self]:
+    fn mul(self, other: Rhs) -> Out
+trait Div[Rhs = Self, Out = Self]:
+    fn div(self, other: Rhs) -> Out
+trait Rem[Rhs = Self, Out = Self]:
+    fn rem(self, other: Rhs) -> Out
+trait BitOr[Rhs = Self, Out = Self]:
+    fn bitor(self, other: Rhs) -> Out
+trait BitAnd[Rhs = Self, Out = Self]:
+    fn bitand(self, other: Rhs) -> Out
+trait BitXor[Rhs = Self, Out = Self]:
+    fn bitxor(self, other: Rhs) -> Out
+trait Neg[Out = Self]:
+    fn neg(self) -> Out
+trait AddAssign[Rhs = Self]:
+    fn add_assign(mut self, other: Rhs)
+trait SubAssign[Rhs = Self]:
+    fn sub_assign(mut self, other: Rhs)
+trait MulAssign[Rhs = Self]:
+    fn mul_assign(mut self, other: Rhs)
+trait DivAssign[Rhs = Self]:
+    fn div_assign(mut self, other: Rhs)
+
+## What the number types have in common, for writing generic algorithms.
+## zh: 数值类型的共同能力，用来写泛型算法。
+trait Number(Plain, Show, Ord, Copy, Add, Sub, Mul):
+    fn zero() -> Self
+    fn one() -> Self
+    fn to_float(self) -> float
+
+## Can be summed up into an Out. This is how `sum()` handles both `int` and `ref int` elements.
+## zh: 能被累加成 Out。`sum()` 用它同时支持 `int` 和 `ref int` 元素。
+trait Sum[Out]:
+    fn sum_into(self, acc: Out) -> Out
+    fn sum_zero() -> Out
+
+# 借用的值与值本身表现一致
+impl[T: Show] Show for ref T:
+    fn show(self, mut f: Formatter): self.show(mut f)
+impl[T: Eq] Eq for ref T:
+    fn eq(self, other: Self) -> bool: self == other
+impl[T: Ord] Ord for ref T:
+    fn cmp(self, other: Self) -> int: self.cmp(other)
+impl[T: Hash] Hash for ref T:
+    fn hash(self, mut h: Hasher): self.hash(mut h)
+impl[T] Copy for ref T:
+    fn copy(self) -> Self: self
+impl[T: Show] Show for mut T:
+    fn show(self, mut f: Formatter): self.show(mut f)
+impl[T: Number] Sum[T] for ref T:
+    fn sum_into(self, acc: T) -> T: acc + self
+    fn sum_zero() -> T: T.zero()

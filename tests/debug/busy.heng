@@ -1,0 +1,8 @@
+import std.os
+fn main():
+    print(f"[{os.args().join(", ")}]")
+    var stop = false
+    var n = 0
+    while not stop:
+        n = (n + 1) % 1000
+    print("结束", n > -1)

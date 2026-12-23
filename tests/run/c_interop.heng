@@ -1,0 +1,25 @@
+# 和 C 互传列表与字符串
+extern fn strlen(s: ptr[u8]) -> int
+extern fn getenv(name: ptr[u8]) -> ptr[u8]
+extern fn setenv(name: ptr[u8], value: ptr[u8], overwrite: i32) -> i32
+@symbol("memset")
+extern fn fill(p: ptr[int], byte: i32, bytes: int) -> ptr[int]
+@link("m")
+@symbol("cbrt")
+extern fn cube_root(x: float) -> float
+
+fn env(name: str) -> str!:
+    let n = name.c_str()?
+    unsafe: str.from_c(getenv(n.ptr()))
+
+fn main() -> ()!:
+    let s = "中文 abc".c_str()?
+    print(s.len(), unsafe: strlen(s.ptr()))
+    print("a\0b".c_str())
+    let (k, v) = ("HENG_C_TEST".c_str()?, "值=1".c_str()?)
+    print(unsafe: setenv(k.ptr(), v.ptr(), 1), env("HENG_C_TEST")?, env("HENG_没有"))
+    var xs = [1, 2, 3]
+    _ = unsafe: fill(xs.ptr_mut(), 0, 16)
+    print(xs, unsafe: cube_root(8.0))
+    print(unsafe: str.from_c([72u8, 105, 0, 33].ptr())?)
+    print((unsafe: str.from_c([0xFFu8, 0].ptr())).is_err())

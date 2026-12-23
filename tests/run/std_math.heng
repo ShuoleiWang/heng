@@ -1,0 +1,9 @@
+import std.math
+from std.math import PI, gcd
+
+fn main():
+    print(f"{math.sin(PI / 2):.3f} {math.cos(0.0)} {math.atan2(1.0, 1.0) * 4:.6f}")
+    print(gcd(12, 18), math.lcm(4, 6), math.factorial(10), math.comb(10, 3), math.pow_mod(2, 100, 1000007))
+    print(math.mean([1.0, 2.0, 4.5]), math.median([3.0, 1.0, 2.0, 10.0]), math.stddev([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]))
+    print(math.hypot(3.0, 4.0), math.exp(1.0) == math.E, math.ln(math.E), math.log(8.0, 2.0), math.is_close(0.1 + 0.2, 0.3), math.INF, -math.INF)
+    print(math.degrees(PI), math.lerp(0.0, 10.0, 0.25), math.NAN.is_nan())

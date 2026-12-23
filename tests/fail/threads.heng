@@ -1,0 +1,20 @@
+import std.thread
+from std.thread import Mutex
+
+fn takes(f: fn(int)): thread.par_for(3, f)  # error: E0411
+
+fn main():
+    let xs = [1, 2, 3]
+    let t = thread.spawn(() => xs.len())  # error: E0411
+    print(t.join())
+    let c = Shared(Cell(0))
+    let u = thread.spawn(own () => c.get())  # error: E0411
+    print(u.join())
+    let v = Cell(1)
+    thread.par_for(3, i => v.set(i))  # error: E0411
+    let m = Shared(Mutex(0))
+    let m2 = m.copy()
+    let w = thread.spawn(own () => *m2.lock() += 1)
+    w.join()
+    takes(i => print(i))
+    print(m)

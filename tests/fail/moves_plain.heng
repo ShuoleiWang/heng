@@ -1,0 +1,43 @@
+# 函数体里没有任何需要析构的局部变量时，也要检查移动
+import std.thread
+
+struct P:
+    a: str
+    b: List[str]
+
+fn eat(own s: str) -> int: s.len()
+fn eat2(own _p: P): pass
+
+fn param(s: str) -> int: eat(s)  # error: E0401
+fn field(p: P) -> int: eat(p.a)  # error: E0401
+fn item(xs: List[str]) -> int: eat(xs[0])  # error: E0401
+fn whole(p: P): eat2(p)  # error: E0401
+fn through_mut(mut p: P) -> int: eat(p.a)  # error: E0401
+fn swap(mut xs: List[str]): xs = xs  # error: E0401
+fn branch(s: str, yes: bool) -> int: if yes: eat(s) else: 0  # error: E0401
+impl P:
+    fn give(self) -> int: eat(self.a)  # error: E0401
+    fn give_mut(mut self) -> int: eat(self.a)  # error: E0401
+
+fn closures():
+    let s = "x".repeat(3)
+    let once = own () => eat(s)  # error: E0401
+    print(once(), once())
+    let t = "y".repeat(3)
+    let f = () => eat(t)  # error: E0401
+    print(f())
+    let u = "z".repeat(3)
+    print([1, 2].iter().map(own n => eat(u) + n).sum())  # error: E0401
+    let v = "w".repeat(3)
+    # 只运行一次的闭包，不写 `own` 也只是看着它捕获的变量
+    print(Some(1).map(n => eat(v) + n))  # error: E0401
+    let w = "v".repeat(3)
+    thread.par_for(2, own i => print(i, eat(w)))  # error: E0401
+
+fn once_twice():
+    var t = "b".copy()
+    thread.spawn(own () =>
+        print(eat(t))
+        t.push('x')  # error: E0400
+    ).join()
+    print(t)  # error: E0400

@@ -1,0 +1,19 @@
+# 矩阵乘法：能否向量化内层循环
+import std.os
+
+fn matrix(n: int, seed: int) -> List[List[float]]:
+    [[float((i * j + seed) % 10) for j in 0..n] for i in 0..n]
+
+fn mul(a: List[List[float]], b: List[List[float]]) -> List[List[float]]:
+    let n = a.len()
+    var c = [List.filled(n, 0.0) for _ in 0..n]
+    for i in 0..n:
+        for k in 0..n:
+            let x = a[i][k]
+            for y, z in c[i].iter_mut().zip(b[k].iter()): y += x * z
+    c
+
+fn main() -> ()!:
+    let n = int.parse(os.args()[0])?
+    let c = mul(matrix(n, 1), matrix(n, 2))
+    print(c.iter().map(r => r.iter().sum()).fold(0.0, (a, b) => a + b))

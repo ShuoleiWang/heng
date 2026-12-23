@@ -1,0 +1,29 @@
+# 统计词频：命令行参数、读文件、Map、排序。
+# 运行：heng run examples/zh-CN/05_wordcount.heng -- README.md -n 5
+import std.args
+import std.fs
+import std.io
+
+fn count(text: str) -> Map[str, int]:
+    var counts: Map[str, int] = {}
+    for w in text.lower().words():
+        let w = w.trim_chars(".,;:!?()[]\"'`，。；：！？（）“”")
+        if not w.is_empty(): counts.entry(w.copy(), 0) += 1
+    counts
+
+fn main() -> ()!:
+    let a = args.Spec("wordcount", "统计文件里每个词出现的次数")
+        .option("top", "n", "只显示出现最多的几个", "10")
+        .positional("file", "要统计的文件；- 表示标准输入", "-")
+        .parse()
+    let text = if a.get("file") == "-": io.read_all()? else: fs.read(a.get("file"))?
+    var rows = count(text).into_iter().collect()
+    rows.sort_by((word, n) => (-n, word.copy()))
+    for word, n in rows.iter().take(a.int("top")?):
+        print(f"{n:>6}  {word}")
+
+test "count":
+    let m = count("the cat and THE dog, the end.")
+    assert m["the"] == 3
+    assert m["end"] == 1
+    assert "dog," not in m

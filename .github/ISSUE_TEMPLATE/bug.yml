@@ -1,0 +1,33 @@
+name: Bug report · 报告问题
+description: Something does not work as it should · 程序出错、报错不对、崩溃
+labels: [bug]
+body:
+  - type: textarea
+    id: code
+    attributes:
+      label: Smallest program that shows the problem · 能重现问题的最小程序
+      render: janet
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened · 实际发生了什么
+      description: The command you ran and its full output · 运行的命令和完整的输出
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected · 本来应该怎样
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions · 版本
+      description: "distribution · `heng --version`、`clang --version`、发行版"
+      render: text
+    validations:
+      required: true

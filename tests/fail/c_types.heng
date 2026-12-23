@@ -1,0 +1,25 @@
+# 与 C 交换的类型：两边含义相同的才允许
+struct Loose:
+    a: u8
+    b: int
+@c_layout
+struct Tight:
+    a: u8
+    b: int
+@c_layout
+struct Named:
+    id: int
+    name: str  # error: E0245
+@c_layout
+enum Kind: A, B  # error: E0242
+
+extern fn a1(p: Loose)  # error: E0245
+extern fn a2(own p: Tight)  # error: E0245
+extern fn a3(s: str)  # error: E0245
+extern fn a4(xs: List[int])  # error: E0245
+extern fn a5(f: fn(int) -> int)  # error: E0245
+extern fn a6() -> Tight  # error: E0245
+extern fn a7() -> str  # error: E0245
+extern fn a8(p: Tight, mut q: Tight, mut n: i32, own k: u8, c: char, b: bool, x: ptr[Loose]) -> ptr[Loose]
+extern fn a9(code: i32) -> never
+fn main(): pass

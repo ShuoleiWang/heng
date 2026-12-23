@@ -1,0 +1,29 @@
+# Counts words: command-line arguments, reading files, Map, sorting.
+# Run it with: heng run examples/05_wordcount.heng -- README.md -n 5
+import std.args
+import std.fs
+import std.io
+
+fn count(text: str) -> Map[str, int]:
+    var counts: Map[str, int] = {}
+    for w in text.lower().words():
+        let w = w.trim_chars(".,;:!?()[]\"'`“”")
+        if not w.is_empty(): counts.entry(w.copy(), 0) += 1
+    counts
+
+fn main() -> ()!:
+    let a = args.Spec("wordcount", "Counts how often each word occurs in a file")
+        .option("top", "n", "how many of the most frequent words to show", "10")
+        .positional("file", "the file; - for standard input", "-")
+        .parse()
+    let text = if a.get("file") == "-": io.read_all()? else: fs.read(a.get("file"))?
+    var rows = count(text).into_iter().collect()
+    rows.sort_by((word, n) => (-n, word.copy()))
+    for word, n in rows.iter().take(a.int("top")?):
+        print(f"{n:>6}  {word}")
+
+test "count":
+    let m = count("the cat and THE dog, the end.")
+    assert m["the"] == 3
+    assert m["end"] == 1
+    assert "dog," not in m

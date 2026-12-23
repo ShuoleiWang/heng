@@ -1,0 +1,6 @@
+fn eat(own s: str): print(s)
+
+fn main():
+    let a = "hi" + "!"
+    eat(a)
+    print(a)  # error: E0400

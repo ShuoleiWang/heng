@@ -1,0 +1,4 @@
+fn pick(a: str, b: str) -> ref(a) str:
+    if a.len() > 1: a else: b  # error: E0404
+
+fn main(): print(pick("x", "yy"))

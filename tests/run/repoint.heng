@@ -1,0 +1,56 @@
+# 列表、`Option`、字典里存着借用时：`mut` 给出的名字代表那个位置，给它赋值就是让它指向别处
+struct Node:
+    name: str
+    next: int
+
+fn cut[T](mut xs: List[T], f: fn(mut T)): for x in mut xs: f(mut x)
+fn fill[T: Copy](mut xs: List[T], y: T): for x in mut xs: x = y.copy()
+fn each[T](words: List[ref str], mut acc: T, f: fn(mut T, ref str)): for w in words: f(mut acc, w)
+
+fn same[T](own x: T) -> T: x
+
+fn main():
+    let text = "the cat sat"
+    var views = [ref text[0..3], ref text[4..7]]
+    for v in mut views: v = ref v[1..]
+    print(views)
+    cut(mut views, (mut v) => v = ref v[1..])
+    print(views)
+    for v in views.iter_mut(): v = ref text[8..]
+    print(views)
+    views.iter_mut().each(v => v = ref v[..2])
+    print(views)
+    views.iter_mut().each((mut v) => v = ref v[1..])
+    print(views)
+    fill(mut views, ref text[..3])
+    print(views)
+    each(["x", "yy"], mut views, (mut o, w) => o.push(w))
+    print(views)
+
+    var o = Some(ref text[0..3])
+    if let Some(x) = mut o: x = ref text[4..7]
+    print(o)
+    match mut o:
+        case Some(x) if x.len() == 3: x = ref x[..1]
+        case _: pass
+    print(o)
+
+    let a = Node("a".copy(), 1)
+    let b = Node("b".copy(), 0)
+    var ps = [(1, ref a), (2, ref b)]
+    for n, p in mut ps:
+        n += 10
+        if p.next == 0: p = ref a
+        else: p = ref b
+        print(p.name)
+    print([(n, ref p.name) for n, p in ps])
+    var m: Map[str, ref Node] = {"x": ref a}
+    for k, v in mut m:
+        v = ref b
+        print(k, v.name)
+    print(m["x"].name)
+
+    # 泛型函数的结果本来就是借用：前面写不写 `ref` 都行
+    var w = ref same(ref text)
+    w = ref same(ref a.name)
+    print(w, [ref same(ref b.name), ref text[..3]])

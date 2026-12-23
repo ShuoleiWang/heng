@@ -1,0 +1,110 @@
+## Operations built into the compiler. For the standard library only; other code should use the safe wrappers.
+## zh: 编译器内建操作。只供标准库使用；普通代码请用它们的安全封装。
+
+@intrinsic
+fn size_of[T]() -> int
+@intrinsic
+fn needs_drop[T]() -> bool
+@intrinsic
+unsafe fn ptr_read[T](p: ptr[T]) -> T
+@intrinsic
+unsafe fn ptr_write[T](p: ptr[T], own v: T)
+@intrinsic
+unsafe fn read_unaligned[T](p: ptr[u8]) -> T
+@intrinsic
+@unbound
+unsafe fn ptr_ref[T](p: ptr[T]) -> ref T
+@intrinsic
+@unbound
+unsafe fn ptr_mut[T](p: ptr[T]) -> mut T
+## The address of a value
+## zh: 取得一个值的地址
+@intrinsic
+fn addr_of[T](mut x: T) -> ptr[T]
+@intrinsic
+unsafe fn drop_at[T](p: ptr[T])
+## Gives up a value without running its destructor
+## zh: 放弃一个值而不运行析构
+@intrinsic
+fn forget[T](own x: T)
+@intrinsic
+unsafe fn copy_mem[T](dst: ptr[T], src: ptr[T], n: int)
+@intrinsic
+unsafe fn move_mem[T](dst: ptr[T], src: ptr[T], n: int)
+@intrinsic
+unsafe fn zero_mem[T](p: ptr[T], n: int)
+## Makes a borrowed view from a pointer and a length (the basis of zero-copy slices)
+## zh: 由指针和长度构造借用的视图（零拷贝切片的基础）
+@intrinsic
+@unbound
+unsafe fn list_view[T](p: ptr[T], n: int) -> ref List[T]
+@intrinsic
+@unbound
+unsafe fn str_view(p: ptr[u8], n: int) -> ref str
+## The index of an enum variant
+## zh: 枚举的变体序号
+@intrinsic
+fn discriminant[T](x: T) -> int
+@intrinsic
+fn mul_hi(a: u64, b: u64) -> u64
+@intrinsic
+fn count_ones[T](x: T) -> int
+@intrinsic
+fn leading_zeros[T](x: T) -> int
+@intrinsic
+fn trailing_zeros[T](x: T) -> int
+## Arithmetic with an overflow flag
+## zh: 带溢出标志的运算
+@intrinsic
+fn add_overflow[T](a: T, b: T) -> (T, bool)
+@intrinsic
+fn sub_overflow[T](a: T, b: T) -> (T, bool)
+@intrinsic
+fn mul_overflow[T](a: T, b: T) -> (T, bool)
+@intrinsic
+fn float_bits(x: float) -> u64
+@intrinsic
+fn float_from_bits(x: u64) -> float
+@intrinsic
+fn sqrt(x: float) -> float
+@intrinsic
+fn floor(x: float) -> float
+@intrinsic
+fn ceil(x: float) -> float
+@intrinsic
+fn trunc(x: float) -> float
+@intrinsic
+fn round_even(x: float) -> float
+@intrinsic
+fn fabs(x: float) -> float
+@intrinsic
+fn copysign(x: float, y: float) -> float
+@intrinsic
+fn fma(a: float, b: float, c: float) -> float
+## Sequentially consistent atomic operations
+## zh: 顺序一致的原子操作
+@intrinsic
+unsafe fn atomic_load[T](p: ptr[T]) -> T
+@intrinsic
+unsafe fn atomic_store[T](p: ptr[T], v: T)
+@intrinsic
+unsafe fn atomic_add[T](p: ptr[T], v: T) -> T
+@intrinsic
+unsafe fn atomic_swap[T](p: ptr[T], v: T) -> T
+@intrinsic
+unsafe fn atomic_cas[T](p: ptr[T], old: T, new: T) -> T
+## Control flow can never get here (safe: it panics if it does)
+## zh: 控制流不可能到达这里（安全：到达即 panic）
+fn unreachable() -> never: panic("internal error: entered unreachable code")
+## Tells the optimizer that a condition is rarely true
+## zh: 告诉优化器这个条件很少成立
+@intrinsic
+fn cold(b: bool) -> bool
+@intrinsic
+unsafe fn unreachable_unchecked() -> never
+## The address of a borrowed value (only for types with interior mutability such as Cell and Mutex)
+## zh: 借用的值的地址（仅供 Cell、Mutex 这类内部可变类型使用）
+@intrinsic
+unsafe fn ref_addr[T](x: T) -> ptr[T]
+@intrinsic
+fn is_plain[T]() -> bool

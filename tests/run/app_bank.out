@@ -1,0 +1,6 @@
+Withdraw(id=2, amount=50) 失败： 需要 50，只有 30
+Deposit(id=3, amount=1) 失败： 没有账户 3
+Withdraw(id=1, amount=1) 失败： 账户已冻结
+甲       75  取 30、存 5
+乙       25  存 30、取 5
+{"余额": 1, "账户": 1, "冻结": 1}

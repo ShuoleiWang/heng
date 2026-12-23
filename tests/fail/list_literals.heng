@@ -1,0 +1,9 @@
+# 借用的列表字面量放在栈上，但不能活得比所在的语句更久
+fn bad() -> ref List[int]: [1, 2, 3]  # error: E0404
+fn bad2() -> ref int: [1, 2, 3][0]  # error: E0404
+
+fn main():
+    var keep: ref int? = None
+    for i in 0..2:
+        keep = Some(ref [i, 2][0])  # error: E0403
+    print(keep, bad(), bad2())

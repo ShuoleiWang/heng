@@ -1,0 +1,46 @@
+# 同一条语句里把一个值交出去两次，或者一边交出去一边还借着
+struct P:
+    a: str
+    b: List[str]
+    k: int
+fn both[A, B](own a: A, own b: B) -> (A, B): (a, b)
+fn mixed(own a: str, b: str) -> int: a.len() + b.len()
+fn mixm(own a: str, mut b: str): b.push_str(a)
+fn eatk(own p: P, k: int) -> int: p.a.len() + k
+fn f1(own s: str): _ = both(s, s)  # error: E0400
+fn f2(own s: str): _ = (s, s)  # error: E0400
+fn f3(own p: P): _ = both(p, p.a)  # error: E0400
+fn f4(own p: P): _ = both(p.a, p)  # error: E0400
+fn f5(own p: P): _ = both(p.a, p.a)  # error: E0400
+fn f6(own p: P): _ = both(p.a, p.b)
+fn f7(own s: str): _ = mixed(s, s)  # error: E0407
+fn f8(own s: str): mixm(s, mut s)  # error: E0407
+fn f9(own p: P): _ = eatk(p, p.k)
+fn f10(own s: str): _ = both(s, s.len())
+fn f11(own s: str): _ = [s, s]  # error: E0400
+fn f12(own s: str): _ = P(s, [s], 1)  # error: E0400
+fn f13(own s: str): _ = {s: s}  # error: E0400
+fn f14(own xs: List[str]): xs.push(xs[0])  # error: E0401
+fn f15(own t: (str, str)): _ = both(t.0, t.1)
+fn f16(own t: (str, str)): _ = both(t, t.1)  # error: E0400
+fn f17(own s: str): _ = both(own () => s.len(), s)  # error: E0400
+fn f18(own s: str): _ = both(Some(s), s)  # error: E0400
+fn f19(own s: str): _ = f"{s}{s}"
+fn f20(own s: str): _ = both(s.copy(), s)
+fn f21(own s: str): _ = both(s, s.copy())
+fn main(): pass
+fn g1(own s: str): mixed(s, s[1..])  # error: E0407
+fn g2(own p: P): mixed(p.a, p.b[0])
+fn g3(own p: P): mixed(p.a, p.a)  # error: E0407
+fn g4(own b: Box[P]): mixed(b.a, b.b[0])  # error: E0401
+fn g5(own xs: List[str]): eats(xs, xs[0])  # error: E0407
+fn eats(own xs: List[str], s: str) -> int: xs.len() + s.len()
+fn g6(own xs: List[str], f: fn(own List[str], str) -> int): f(xs, xs[0])  # error: E0407
+fn g7(own b: Box[P]): eatb(b, b.a)  # error: E0407
+fn eatb(own b: Box[P], s: str) -> int: b.a.len() + s.len()
+fn g8(own a: str, own c: str): mixed(a, c)
+fn g9(own s: str): s.eat2(s)  # error: E0407
+trait Eat2:
+    fn eat2(own self, s: str)
+impl Eat2 for str:
+    fn eat2(own self, s: str): print(self, s)

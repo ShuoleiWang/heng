@@ -1,0 +1,119 @@
+import std.thread
+from std.thread import Mutex, Atomic, Condition, channel
+
+fn fib(n: int) -> int: if n < 2: n else: fib(n - 1) + fib(n - 2)
+
+test "启动线程并取回结果":
+    let name = "worker"
+    let t = thread.spawn(own () => f"{name} {fib(20)}")
+    assert t.join() == "worker 6765"
+
+test "并行循环":
+    let xs = [i for i in 0..20]
+    assert thread.par_map(xs, x => fib(x)) == [fib(x) for x in xs]
+    let total = Mutex(0)
+    let n = Atomic(0)
+    thread.par_for(1000, i =>
+        *total.lock() += i
+        _ = n.add(1)
+    )
+    assert total.into() == 499500 and n.get() == 1000
+    var ys = [1, 2, 3]
+    thread.par_each(mut ys, (mut y) => y *= 10)
+    assert ys == [10, 20, 30]
+    assert thread.par_fold(1000, () => 0, (mut a, i) => a += i, (mut a, own b) => a += b) == 499500
+
+test "多个生产者的通道":
+    let (tx, rx) = channel[str](4)
+    var ts: List[thread.Thread[()]] = []
+    for k in 0..3:
+        let tx = tx.copy()
+        ts.push(thread.spawn(own () =>
+            for i in 0..50: _ = tx.send(f"{k}-{i}")
+        ))
+    drop(tx)
+    var got = [m for m in rx]
+    got.sort()
+    assert got.len() == 150 and got[0] == "0-0"
+
+test "锁：取出内容，在闭包里修改":
+    let m = Mutex(["a"])
+    let n = m.with((mut xs) =>
+        xs.push("b")
+        xs.len()
+    )
+    assert n == 2 and str(m).contains("a") and m.lock().len() == 2 and m.into() == ["a", "b"]
+
+test "原子整数：不加锁也不会少算":
+    let n = Atomic(0)
+    thread.par_for(4000, _ =>
+        # 自己写的加一：别的线程先改了就重来
+        while true:
+            let old = n.get()
+            if n.compare_set(old, old + 1): break
+    )
+    assert n.get() == 4000 and not n.compare_set(1, 2) and n.compare_set(4000, 7) and n.swap(8) == 7 and str(n) == "8"
+    n.set(-1)
+    assert n.add(3) == -1 and n.get() == 2
+
+test "条件变量：两个线程轮流":
+    let shared = Shared((Mutex((0, "")), Condition()))
+    let play = (own s: Shared[(Mutex[(int, str)], Condition)], me: int) -> thread.Thread[()] => thread.spawn(own () =>
+        for _ in 0..200:
+            var g = s.0.lock()
+            while g.0 % 2 != me: s.1.wait(mut g)
+            g.0 += 1
+            g.1 += if me == 0: "." else: "|"
+            s.1.notify_one()
+    )
+    let a = play(shared.copy(), 0)
+    let b = play(shared.copy(), 1)
+    a.join()
+    b.join()
+    let g = shared.0.lock()
+    assert g.0 == 400 and g.1 == ".|".repeat(200)
+
+test "条件变量：叫醒所有等待的线程":
+    let gate = Shared((Mutex(false), Condition()))
+    let done = Shared(Atomic(0))
+    var ts: List[thread.Thread[()]] = []
+    for _ in 0..8:
+        let (gate, done) = (gate.copy(), done.copy())
+        ts.push(thread.spawn(own () =>
+            var g = gate.0.lock()
+            while not *g: gate.1.wait(mut g)
+            _ = done.add(1)
+        ))
+    *gate.0.lock() = true
+    gate.1.notify_all()
+    for t in own ts: t.join()
+    assert done.get() == 8
+
+test "通道：不等待地取，关闭之后":
+    let (tx, rx) = channel[int]()
+    assert rx.try_recv() == None
+    assert tx.send(1) and tx.send(2)
+    assert rx.try_recv() == Some(1) and rx.recv() == Some(2) and rx.try_recv() == None
+    # 不再等待的线程：发完就走
+    thread.spawn(own () =>
+        for i in 0..100: _ = tx.send(i)
+    ).detach()
+    var n = 0
+    while let Some(i) = rx.recv(): n += i
+    assert n == 4950 and rx.recv() == None
+    # 没有人接收了，发送端会知道
+    let (a, b) = channel[str](1)
+    drop(b)
+    assert not a.send("丢了")
+
+test "通道：带长度限制时，发送要等接收":
+    let (tx, rx) = channel[int](2)
+    let sent = Shared(Atomic(0))
+    let t = thread.spawn(own () =>
+        for i in 0..10:
+            _ = tx.send(i)
+            _ = sent.add(1)
+    )
+    let got = [i for i in rx]
+    t.join()
+    assert got == [i for i in 0..10]

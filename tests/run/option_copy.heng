@@ -1,0 +1,24 @@
+# `ref T?` 用在需要 `T?` 的地方：朴素类型自动抄一份，其他类型写 `.copy()`
+struct S:
+    xs: List[int]
+    m: Map[str, (int, float)]
+    fn first(self) -> int?: self.xs.first()
+    fn look(self, k: str) -> (int, float)?: self.m.get(k)
+    fn both(self) -> int?!: self.xs.get(1)
+
+fn or_minus(x: int?) -> int: x ?? -1
+
+fn tail[T: Plain](xs: List[T]) -> T?: xs.last()
+
+fn name(xs: List[str]) -> str?: xs.first().copy()
+
+fn main() -> ()!:
+    let s = S([4, 5], {"a": (1, 2.5)})
+    print(s.first(), s.look("a"), s.look("b"), s.both()?)
+    print(or_minus(s.xs.get(9)), or_minus(s.xs.get(0)))
+    print(tail([1.5, 2.5]), tail([] as List[int]), name(["x"]), name([]))
+    var best: int? = None
+    for x in s.xs:
+        if best.is_none() or x > 4: best = s.xs.get(1)
+    print(best)
+    print(Err("坏了" as str).map((x: int) => x).unwrap_err())

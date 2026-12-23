@@ -1,0 +1,17 @@
+# 单引号是字符，双引号是字符串：写反时说明换哪一个
+fn f(c: char) -> str: 'b'  # error: E0308
+fn main():
+    let s = "abc"
+    for c in s:
+        if c == "a": print("yes")  # error: E0345
+        if "b" == c or c < 'c': print("yes")  # error: E0345
+        match c:
+            case "a": print("a")  # error: E0353
+            case "b".."f": print("b")  # error: E0353
+            case _: pass
+    if s[0] == "a" or s[1] == 'b': print(1)  # error: E0345
+    print('=' * 40)  # error: E0317
+    print(s + 'd', 'x' + s)  # error: E0317
+    let q: char = "\""  # error: E0308
+    let long: char = "ab"  # error: E0308
+    print(f("b"), q, long)  # error: E0308

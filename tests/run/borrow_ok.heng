@@ -1,0 +1,75 @@
+## 这些写法都应该通过借用检查
+struct Counter:
+    items: List[int]
+    size: int
+
+impl Counter:
+    fn grow(mut self, n: int): self.items.reserve(n)
+    fn twice(mut self): self.grow(self.size)
+
+fn get(xs: List[str], i: int) -> ref str: xs[i]
+fn kind(n: int) -> ref str: if n % 2 == 0: "even" else: "odd"
+fn extend[T: Copy](mut a: List[T], b: List[T]): for x in b: a.push(x.copy())
+fn longest(a: str, b: str) -> ref str: if a.len() >= b.len(): a else: b
+fn first_word(s: str) -> ref str: s.split(" ").next() ?? ""
+
+struct Node:
+    name: str
+    kids: List[Node]
+fn find(n: Node, name: str) -> ref Node?:
+    if n.name == name: return Some(n)
+    for k in n.kids: if let Some(r) = find(k, name): return Some(r)
+    None
+fn deepest(n: Node) -> ref Node:
+    var cur = ref n
+    while cur.kids.len() > 0: cur = ref cur.kids[0]
+    cur
+
+fn main():
+    var c = Counter([], 4)
+    c.twice()
+    let names = ["a", "b", "c"]
+    var i = 0
+    let a = get(names, i)
+    i += 1
+    let b = get(names, i)
+    print(a, b, kind(i))
+    var xs = [1, 2]
+    extend(mut xs, [3, 4])
+    xs.push(xs.len())
+    xs.push(xs[0] + xs[xs.len() - 1])
+    print(xs)
+    print(longest("abc", "de"), first_word("hello world"))
+    let t = Node("root", [Node("x", [Node("y", [])]), Node("z", [])])
+    print(deepest(t).name, find(t, "z").is_some(), find(t, "q").is_none())
+    for p, q in names.zip(xs): print(p, q)
+    var m = {"a": [1]}
+    for n in names: m.entry(n.copy(), []).push(n.len())
+    print(m)
+    # 存进变量的闭包，最后一次使用之后就不再占用捕获的变量
+    let total = (k: int) => k * xs.len()
+    let picked = if xs.is_empty(): total else: (k: int) => k + xs[0]
+    print(total(2), picked(1))
+    xs.push(7)
+    print(xs.len())
+    # 不相交的字段可以同时借用
+    var node = Node("n", [])
+    let nm = node.name
+    node.kids.push(Node("k", []))
+    print(nm, node.kids.len())
+
+## 自定义的 at_mut：给 `x[i]` 赋值要写进原来的位置
+struct Grid:
+    cells: List[int]
+    names: List[ref str]
+    fn at(self, i: int) -> ref int: self.cells[i]
+    fn at_mut(mut self, i: int) -> mut int: self.cells[i]
+test "custom index":
+    let a = "a"
+    var g = Grid([1, 2], [a, a])
+    g[1] = 5
+    g[0] += 3
+    assert g.cells == [4, 5]
+    let b = "b"
+    g.names[1] = b
+    assert g.names[1] == "b" and a == "a"

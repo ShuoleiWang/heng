@@ -1,0 +1,12 @@
+struct A:
+    xs: List[int]
+    n: int
+
+fn bump(mut n: int, mut a: A):
+    n += 1
+    a.n += 1
+
+fn main():
+    var a = A([1], 0)
+    bump(mut a.n, mut a)  # error: E0402
+    print(a.n)

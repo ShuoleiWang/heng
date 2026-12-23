@@ -1,0 +1,10 @@
+# 裸指针没有 `*` 和下标；没找到的名字后面的类型实参不重复报错
+fn main():
+    let xs = [1, 2, 3]
+    let p = xs.ptr()
+    print(p.read())  # error: E0333
+    unsafe:
+        print(*p)  # error: E0356
+        print(p[1])  # error: E0332
+        print((p + 1).get(), (p + 2).read())
+    print(size_of[int](), size_of[List[int]?](), size_of[(int, str)]())  # error: E0230

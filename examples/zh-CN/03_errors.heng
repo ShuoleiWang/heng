@@ -1,0 +1,53 @@
+# 错误是普通的返回值：`T!` 表示“T 或者错误”，`?` 把错误交给调用者。
+# 忘记处理错误不能通过编译。
+import std.fs
+
+enum BankError:
+    ## 余额不足
+    Insufficient(need: int, have: int)
+    NoAccount(name: str)
+
+impl Show for BankError:
+    fn show(self, mut f: Formatter):
+        match self:
+            case Insufficient(need, have): f.write(f"余额不足：需要 {need}，只有 {have}")
+            case NoAccount(name): f.write(f"没有名为 {name} 的账户")
+
+struct Bank:
+    accounts: Map[str, int]
+
+    fn balance(self, name: str) -> int!BankError:
+        self.accounts.get(name) ?? raise BankError.NoAccount(name.copy())
+
+    fn transfer(mut self, from: str, to: str, amount: int) -> ()!BankError:
+        let have = self.balance(from)?
+        if have < amount: raise BankError.Insufficient(amount, have)
+        _ = self.balance(to)?  # 先确认对方存在，再动余额
+        self.accounts[from] -= amount
+        self.accounts[to] += amount
+
+fn total_of(path: str) -> int!:
+    var sum = 0
+    for i, line in fs.read(path)?.lines().enumerate():
+        sum += int.parse(line.trim()).context(f"第 {i + 1} 行")?
+    sum
+
+fn main() -> ()!:
+    var bank = Bank({"甲": 100, "乙": 20})
+    bank.transfer("甲", "乙", 30)?
+    print(bank.accounts)
+
+    match bank.transfer("乙", "甲", 80):
+        case Ok(_): print("转账成功")
+        case Err(e): print("失败：", e)
+    if let Err(e) = bank.transfer("甲", "丙", 1): print("失败：", e)
+
+    let dir = fs.make_temp_dir()?
+    let file = f"{dir}/数字.txt"
+    fs.write(file, "3\n4\n五\n")?
+    match total_of(file):
+        case Ok(n): print(n)
+        case Err(e): print(e)
+    fs.write(file, "3\n4\n5\n")?
+    print("合计", total_of(file)?)
+    fs.remove_all(dir)?

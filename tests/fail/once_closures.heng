@@ -1,0 +1,14 @@
+import std.thread
+
+fn main():
+    var n = 0
+    thread.spawn(own () => n += 1).join()  # error: E0318
+    var xs = [1]
+    thread.spawn(() => xs.push(1)).join()  # error: E0318
+    thread.par_for(3, own i => xs.push(i))  # error: E0318
+    let ys = [1]
+    thread.spawn(own () => ys.push(1)).join()  # error: E0310
+    var zs = [1]
+    # 里层的闭包拿不走外层只是看着的变量
+    [1, 2].iter().each(own i => thread.spawn(own () => zs.push(i)).join())  # error: E0318
+    print(n)

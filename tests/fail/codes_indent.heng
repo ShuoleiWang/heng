@@ -1,0 +1,6 @@
+fn tabs():
+	let a = 1  # error: E0001
+fn dedent(x: bool):
+        if x:
+            print(1)
+      print(2)  # error: E0002

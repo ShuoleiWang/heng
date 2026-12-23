@@ -1,0 +1,46 @@
+# 多重赋值：右边先全部算好，再依次放进各个目标；右边可以是返回元组的函数
+struct Node:
+    value: int
+    next: Box[Node]?
+fn pair(n: int) -> (int, str): (n, f"第{n}个")
+fn both() -> (str, List[int]): ("x".repeat(3), [1, 2, 3])
+fn refs(a: str, b: str) -> (ref str, ref str): (ref b, ref a)
+fn main():
+    var m: Map[str, int] = {"b": 2}
+    var b = 0
+    (m["a"], b) = (3, 4)
+    print(m, b)
+    var (n, s) = (0, "")
+    n, s = pair(7)
+    print(n, s)
+    (n, _) = pair(8)
+    (_, s) = pair(9)
+    print(n, s)
+    var xs = [0, 0, 0]
+    var ys: List[int] = []
+    (xs[1], s) = pair(5)
+    print(xs, s)
+    (s, ys) = both()
+    print(s, ys)
+    var t = ("a", ["b"])
+    (t.0, _) = both()
+    print(t)
+    xs[0], xs[2] = xs[2] + 1, xs[1] + 1
+    print(xs)
+    let list = Node(1, Some(Box(Node(2, None))))
+    var cur = ref list
+    var k = 0
+    if let Some(x) = list.next: (cur, k) = (ref *x, k + 1)
+    print(cur.value, k, list.value)
+    let (p, q) = ("甲", "乙")
+    var u = ref p
+    var v = ref q
+    (u, v) = refs(u, v)
+    print(u, v, p, q)
+    var (x, y) = (1.0, 2.0)
+    (x, y) = (3, x)
+    print(x, y)
+    (m["新"], m["b"]) = (m["b"], 100)
+    print(m)
+    for i in 0..3: (n, s) = pair(i)
+    print(n, s)

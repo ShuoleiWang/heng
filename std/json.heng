@@ -1,0 +1,529 @@
+## JSON: parsing, generating, and converting to and from your own types.
+##
+##     struct User:
+##         name: str
+##         age: int
+##     impl ToJson for User      # no body: implemented field by field
+##     impl FromJson for User
+##
+##     let u = json.decode[User](text)?
+##     print(json.encode(u))
+##
+## When you do not want to define a type, `json.parse` returns a `Json` value: `j["user"]["name"].as_str() ?? "?"`.
+## zh: JSON：解析、生成，以及与自己的类型互相转换。
+##
+##     struct User:
+##         name: str
+##         age: int
+##     impl ToJson for User      # 没有方法体：按字段自动实现
+##     impl FromJson for User
+##
+##     let u = json.decode[User](text)?
+##     print(json.encode(u))
+##
+## 不想定义类型时，用 `json.parse` 得到 `Json` 值：`j["user"]["name"].as_str() ?? "?"`。
+from std.core.panic import tr
+from std.core.intrinsics import str_view
+
+## Any JSON value
+## zh: 任意 JSON 值
+enum Json:
+    Null
+    Bool(value: bool)
+    Int(value: int)
+    Float(value: float)
+    Text(value: str)
+    List(items: List[Json])
+    Object(fields: Map[str, Json])
+
+    fn is_null(self) -> bool:
+        match self:
+            case Null: true
+            case _: false
+    fn as_bool(self) -> bool?:
+        match self:
+            case Bool(v): Some(v)
+            case _: None
+    ## The integer; None when the value is not an integer
+    ## zh: 整数；值不是整数时返回 None
+    fn as_int(self) -> int?:
+        match self:
+            case Int(v): Some(v)
+            case _: None
+    ## The number; integers count too
+    ## zh: 数字，整数也可以
+    fn as_float(self) -> float?:
+        match self:
+            case Float(v): Some(v)
+            case Int(v): Some(float(v))
+            case _: None
+    fn as_str(self) -> ref str?:
+        match self:
+            case Text(v): Some(ref v)
+            case _: None
+    fn as_list(self) -> ref List[Json]?:
+        match self:
+            case List(v): Some(ref v)
+            case _: None
+    fn as_object(self) -> ref Map[str, Json]?:
+        match self:
+            case Object(v): Some(ref v)
+            case _: None
+    ## Looks up a key or an index; None when it does not exist
+    ## zh: 按键名或序号取值；不存在时返回 None
+    fn get[K: Key](self, k: K) -> ref(self) Json?: k.find(self)
+    ## `j["a"][0]`: `Null` when it does not exist, so you can chain without worrying
+    ## zh: `j["a"][0]`：不存在时得到 `Null`，所以可以放心地一路写下去
+    fn at[K: Key](self, k: K) -> ref(self) Json: k.find(self) ?? _NULL
+    ## A field of an object or an element of a list: a missing field is first set to Null; panics when the index is out of bounds or the value is not an object (or list)
+    ## zh: 对象的字段或列表的元素：字段不存在时先放入 Null；序号越界、或者这个值不是对象（列表）时 panic
+    @track_caller
+    fn at_mut[K: Key](mut self, k: K) -> mut(self) Json: k.find_mut(mut self)
+    ## Text with indentation
+    ## zh: 带缩进的文本
+    fn pretty(self, indent: int = 2) -> str:
+        var w = JsonWriter(indent)
+        self.write_json(mut w)
+        w.finish()
+    fn _kind(self) -> ref str:
+        match self:
+            case Null: "null"
+            case Bool(_): tr("a boolean", "布尔值")
+            case Int(_): tr("an integer", "整数")
+            case Float(_): tr("a number", "小数")
+            case Text(_): tr("text", "文本")
+            case List(_): tr("a list", "列表")
+            case Object(_): tr("an object", "对象")
+const _NULL: Json = Json.Null
+
+impl Show for Json:
+    fn show(self, mut f: Formatter): f.write(encode(self))
+
+## What can go into `j[…]`: a key or an index
+## zh: 可以放进 `j[…]` 的东西：键名或序号
+trait Key:
+    fn find(self, j: Json) -> ref(j) Json?
+    fn find_mut(self, mut j: Json) -> mut(j) Json
+impl Key for str:
+    fn find(self, j: Json) -> ref(j) Json?:
+        match j:
+            case Object(m): m.get(self)
+            case _: None
+    @track_caller
+    fn find_mut(self, mut j: Json) -> mut(j) Json:
+        if j.is_null(): j = Json.Object({})
+        match mut j:
+            case Object(m): m.entry(self.copy(), Json.Null)
+            case _: panic(tr("this JSON value is not an object", "这个 JSON 值不是对象"))
+impl Key for int:
+    fn find(self, j: Json) -> ref(j) Json?:
+        match j:
+            case List(v): v.get(if self < 0: self + v.len() else: self)
+            case _: None
+    @track_caller
+    fn find_mut(self, mut j: Json) -> mut(j) Json:
+        match mut j:
+            case List(v): v[if self < 0: self + v.len() else: self]
+            case _: panic(tr("this JSON value is not a list", "这个 JSON 值不是列表"))
+
+# ---------------------------------------------------------------- 解析
+
+## Parses JSON text
+## zh: 解析 JSON 文本
+fn parse(text: str) -> Json!:
+    var p = _Parser(text, 0, 0)
+    let j = p.value()?
+    p.space()
+    if p.at < text.len(): return p.fail(tr("unexpected text after the value", "值的后面还有多余的内容"))
+    Ok(j)
+
+@view
+struct _Parser:
+    s: ref str
+    at: int
+    depth: int
+
+    fn fail[T](self, why: str) -> T!:
+        let (line, col) = _line_col(self.s, self.at)
+        raise tr(f"invalid JSON at line {line}, column {col}: {why}", f"JSON 第 {line} 行第 {col} 列有误：{why}")
+    fn space(mut self):
+        while self.at < self.s.len():
+            let c = self.s[self.at]
+            if c == ' ' or c == '\n' or c == '\t' or c == '\r': self.at += 1 else: break
+    fn peek(self) -> u8: if self.at < self.s.len(): self.s[self.at] else: 0
+    fn word(mut self, w: str, own v: Json) -> Json!:
+        if not self.s[self.at..].bytes().starts_with(w.bytes()): return self.fail(tr("unknown word", "不认识的单词"))
+        self.at += w.len()
+        Ok(v)
+    fn value(mut self) -> Json!:
+        self.space()
+        if self.at >= self.s.len(): return self.fail(tr("a value is missing", "这里缺少一个值"))
+        match self.peek():
+            case '{': self.object()
+            case '[': self.list()
+            case '"': Ok(Json.Text(self.text()?))
+            case 't': self.word("true", Json.Bool(true))
+            case 'f': self.word("false", Json.Bool(false))
+            case 'n': self.word("null", Json.Null)
+            case _: self.number()
+    fn enter(mut self) -> ()!:
+        self.at += 1
+        self.depth += 1
+        if self.depth > 512: self.fail[()](tr("nested too deeply", "嵌套太深"))?
+    fn list(mut self) -> Json!:
+        self.enter()?
+        var v: List[Json] = []
+        self.space()
+        if self.peek() == ']':
+            self.at += 1
+            self.depth -= 1
+            return Ok(Json.List(v))
+        while true:
+            v.push(self.value()?)
+            self.space()
+            let c = self.peek()
+            if c != ',' and c != ']': return self.fail(tr("expected `,` or `]`", "此处应为 `,` 或 `]`"))
+            self.at += 1
+            if c == ']': break
+        self.depth -= 1
+        Ok(Json.List(v))
+    fn object(mut self) -> Json!:
+        self.enter()?
+        var m: Map[str, Json] = {}
+        self.space()
+        if self.peek() == '}':
+            self.at += 1
+            self.depth -= 1
+            return Ok(Json.Object(m))
+        while true:
+            self.space()
+            if self.peek() != '"': return self.fail(tr("field names must be in double quotes", "字段名要写在双引号里"))
+            let k = self.text()?
+            self.space()
+            if self.peek() != ':': return self.fail(tr("expected `:`", "此处应为 `:`"))
+            self.at += 1
+            m[k] = self.value()?
+            self.space()
+            let c = self.peek()
+            if c != ',' and c != '}': return self.fail(tr("expected `,` or `}`", "此处应为 `,` 或 `}`"))
+            self.at += 1
+            if c == '}': break
+        self.depth -= 1
+        Ok(Json.Object(m))
+    fn text(mut self) -> str!:
+        self.at += 1
+        var out = str.new()
+        while true:
+            # 一次复制一整段没有转义的内容
+            let from = self.at
+            while self.at < self.s.len():
+                let c = self.s[self.at]
+                if c == '"' or c == '\\' or c < 32: break
+                self.at += 1
+            if self.at >= self.s.len(): return self.fail(tr("the text has no closing quote", "文本缺少结尾的引号"))
+            let c = self.peek()
+            if c == '"' and out.len() == 0:
+                # 整段都没有转义：只分配一次，大小正好
+                self.at += 1
+                return Ok(self.s[from..self.at - 1].copy())
+            out.push_str(self.s[from..self.at])
+            if c == '"':
+                self.at += 1
+                return Ok(out)
+            if c != '\\': return self.fail(tr("control characters must be escaped", "控制字符要写成转义形式"))
+            self.at += 1
+            let e = self.peek()
+            self.at += 1
+            match e:
+                case '"': out.push('"')
+                case '\\': out.push('\\')
+                case '/': out.push('/')
+                case 'n': out.push('\n')
+                case 't': out.push('\t')
+                case 'r': out.push('\r')
+                case 'b': out.push('\u{8}')
+                case 'f': out.push('\u{c}')
+                case 'u':
+                    var c = self.hex()?
+                    if c >= 0xD800 and c < 0xDC00 and self.peek() == '\\' and self.at + 1 < self.s.len() and self.s[self.at + 1] == 'u':
+                        self.at += 2
+                        let d = self.hex()?
+                        if d < 0xDC00 or d > 0xDFFF: return self.fail(tr("invalid surrogate pair", "无效的代理对"))
+                        c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00)
+                    out.push(if c >= 0xD800 and c < 0xE000: '\u{FFFD}' else: char(c))
+                case _:
+                    self.at -= 1
+                    return self.fail(tr("unknown escape", "未知的转义"))
+        Ok(out)
+    fn hex(mut self) -> int!:
+        if self.at + 4 > self.s.len(): return self.fail(tr("`\\u` needs four hex digits", "`\\u` 后面要有四位十六进制数字"))
+        var v = 0
+        for _ in 0..4:
+            let c = self.peek()
+            let d = if c >= '0' and c <= '9': c as int - 48 elif (c | 32) >= 'a' and (c | 32) <= 'f': (c | 32) as int - 87 else: return self.fail(tr("`\\u` needs four hex digits", "`\\u` 后面要有四位十六进制数字"))
+            v = v * 16 + d
+            self.at += 1
+        Ok(v)
+    fn digits(mut self) -> int:
+        let from = self.at
+        while self.peek() >= '0' and self.peek() <= '9': self.at += 1
+        self.at - from
+    fn number(mut self) -> Json!:
+        let from = self.at
+        if self.peek() == '-': self.at += 1
+        let zero = self.peek() == '0'
+        let n = self.digits()
+        if n == 0: return self.fail(tr("expected a value", "此处应为一个值"))
+        if zero and n > 1: return self.fail(tr("numbers cannot start with 0", "数字不能以 0 开头"))
+        var whole = true
+        if self.peek() == '.':
+            self.at += 1
+            whole = false
+            if self.digits() == 0: return self.fail(tr("digits are missing after `.`", "小数点后面缺少数字"))
+        if self.peek() | 32 == 'e':
+            self.at += 1
+            whole = false
+            if self.peek() == '+' or self.peek() == '-': self.at += 1
+            if self.digits() == 0: return self.fail(tr("the exponent is missing", "缺少指数"))
+        let t = self.s[from..self.at]
+        # 超出整数范围的整数按小数处理
+        if whole: if let Ok(v) = int.parse(t): return Ok(Json.Int(v))
+        Ok(Json.Float(float.parse(t)?))
+
+fn _line_col(s: str, at: int) -> (int, int):
+    let head = s[..at.min(s.len())]
+    let line = head.count("\n") + 1
+    let from = if let Some(i) = head.rfind("\n"): i + 1 else: 0
+    (line, str.from_utf8_lossy(head.bytes()[from..].copy()).chars().len() + 1)
+
+# ---------------------------------------------------------------- 生成
+
+## Writes JSON text step by step; for writing `ToJson` by hand
+## zh: 逐步写出 JSON 文本；手写 `ToJson` 时使用
+struct JsonWriter:
+    _out: Formatter
+    _indent: int
+    _depth: int
+    _first: bool
+
+    fn new(indent: int = 0) -> Self: Self(Formatter(), indent, 0, true)
+    fn finish(own self) -> str: self._out.finish()
+    fn _line(mut self):
+        if self._indent > 0:
+            self._out.push('\n')
+            for _ in 0..self._depth * self._indent: self._out.push(' ')
+    ## Call it before each element of a list
+    ## zh: 列表里的下一个元素之前调用
+    fn item(mut self):
+        if not self._first: self._out.push(',')
+        self._first = false
+        self._line()
+    fn begin_list(mut self):
+        self._out.push('[')
+        self._depth += 1
+        self._first = true
+    fn end_list(mut self): self._end(']')
+    fn begin_object(mut self):
+        self._out.push('{')
+        self._depth += 1
+        self._first = true
+    fn end_object(mut self): self._end('}')
+    fn _end(mut self, c: char):
+        self._depth -= 1
+        if not self._first: self._line()
+        self._out.push(c)
+        self._first = false
+    ## Writes the name of a field; its value comes next
+    ## zh: 写字段名，接着应该写它的值
+    fn key(mut self, name: str):
+        self.item()
+        self.text(name)
+        self._out.push(':')
+        if self._indent > 0: self._out.push(' ')
+    ## Writes a field
+    ## zh: 写一个字段
+    fn field[T: ToJson](mut self, name: str, value: T):
+        self.key(name)
+        value.write_json(mut self)
+    ## Writes a piece of JSON as it is
+    ## zh: 原样写出一段 JSON
+    fn raw(mut self, s: str): self._out.write(s)
+    ## Writes a number straight into the result, without a temporary string
+    ## zh: 写出数字：直接写进结果，不经过临时字符串
+    fn number[T: Show](mut self, x: T): x.show(mut self._out)
+    ## Writes text: with quotes, escaped where necessary
+    ## zh: 写出文本：加引号，需要时转义
+    fn text(mut self, s: str):
+        self._out.push('"')
+        var from = 0
+        for i in 0..s.len():
+            let c = s[i]
+            if c >= 32 and c != '"' and c != '\\': continue
+            self._out.write(s[from..i])
+            from = i + 1
+            match c:
+                case '"': self._out.write("\\\"")
+                case '\\': self._out.write("\\\\")
+                case '\n': self._out.write("\\n")
+                case '\t': self._out.write("\\t")
+                case '\r': self._out.write("\\r")
+                case _: self._out.write(f"\\u{c:04x}")
+        self._out.write(s[from..])
+        self._out.push('"')
+
+## A type that can be written as JSON. `impl ToJson for Type` without a body implements it field by field
+## zh: 可以写成 JSON 的类型。`impl ToJson for 类型` 不写方法体时按字段自动实现
+trait ToJson:
+    fn write_json(self, mut w: JsonWriter)
+## A type that can be read from JSON. `impl FromJson for Type` without a body implements it field by field
+## zh: 可以从 JSON 得到的类型。`impl FromJson for 类型` 不写方法体时按字段自动实现
+trait FromJson:
+    fn from_json(j: Json) -> Self!
+    ## The value when the object lacks this field: None for `T?`, an error for other types
+    ## zh: 对象里没有这个字段时的值；`T?` 会得到 None，其他类型是错误
+    fn from_missing(name: str) -> Self!: raise tr(f"field `{name}` is missing", f"缺少字段 `{name}`")
+
+## Converts to JSON text
+## zh: 转换成 JSON 文本
+fn encode[T: ToJson](x: T) -> str:
+    var w = JsonWriter()
+    x.write_json(mut w)
+    w.finish()
+## JSON text with indentation
+## zh: 带缩进的 JSON 文本
+fn encode_pretty[T: ToJson](x: T, indent: int = 2) -> str:
+    var w = JsonWriter(indent)
+    x.write_json(mut w)
+    w.finish()
+## Reads a value of the given type from JSON text
+## zh: 从 JSON 文本得到指定类型的值
+fn decode[T: FromJson](text: str) -> T!:
+    let j = parse(text)?
+    T.from_json(j)
+## Turns anything that can be written as JSON into a `Json`
+## zh: 把任何能写成 JSON 的值变成 `Json`
+fn of[T: ToJson](x: T) -> Json: parse(encode(x)).unwrap()
+
+fn _expected[T](what: str, j: Json) -> T!: raise tr(f"expected {what}, found {j._kind()}", f"此处应为{what}，实际是{j._kind()}")
+## Used by the derived `FromJson`: reads one field of an object
+## zh: 自动实现的 `FromJson` 使用：取对象的一个字段
+fn _object_field[T: FromJson](j: Json, name: str) -> T!:
+    match j.get(name):
+        case Some(v): T.from_json(v).context(tr(f"field `{name}`", f"字段 `{name}`"))
+        case None: T.from_missing(name)
+fn _object_field_or[T: FromJson](j: Json, name: str, default: fn() -> T) -> T!:
+    match j.get(name):
+        case Some(v): T.from_json(v).context(tr(f"field `{name}`", f"字段 `{name}`"))
+        case None: Ok(default())
+fn _value_of[T: FromJson](j: Json) -> T!: T.from_json(j)
+fn _list_item[T: FromJson](j: Json, i: int) -> T!:
+    match j.get(i):
+        case Some(v): T.from_json(v).context(tr(f"item {i}", f"第 {i} 项"))
+        case None: raise tr(f"item {i} is missing", f"缺少第 {i} 项")
+fn _need_object(j: Json) -> ()!: if j.as_object().is_none(): _expected[()](tr("an object", "对象"), j)?
+## An enum is written as `"Variant"` or `{"Variant": contents}`; returns the variant and the contents
+## zh: 枚举写成 `"变体"` 或 `{"变体": 内容}`；返回变体名和内容
+fn _enum_parts(j: Json) -> (ref str, ref Json)!:
+    match j:
+        case Text(s): Ok((ref s, _NULL))
+        case Object(m):
+            if m.len() == 1: for k, v in m: return Ok((k, v))
+            raise tr("expected exactly one variant name", "应当恰好有一个变体名")
+        case _: _expected(tr("a variant name", "变体名"), j)
+fn _unknown_variant[T](name: str) -> T!: raise tr(f"unknown variant `{name}`", f"未知的变体 `{name}`")
+
+impl ToJson for Json:
+    fn write_json(self, mut w: JsonWriter):
+        match self:
+            case Null: w.raw("null")
+            case Bool(v): v.write_json(mut w)
+            case Int(v): v.write_json(mut w)
+            case Float(v): v.write_json(mut w)
+            case Text(v): w.text(v)
+            case List(v): v.write_json(mut w)
+            case Object(m): m.write_json(mut w)
+impl FromJson for Json:
+    fn from_json(j: Json) -> Self!: Ok(j.copy())
+impl ToJson for bool:
+    fn write_json(self, mut w: JsonWriter): w.raw(if self: "true" else: "false")
+impl FromJson for bool:
+    fn from_json(j: Json) -> Self!:
+        match j:
+            case Bool(v): Ok(v)
+            case _: _expected(tr("a boolean", "布尔值"), j)
+impl ToJson for int:
+    fn write_json(self, mut w: JsonWriter): w.number(self)
+impl FromJson for int:
+    fn from_json(j: Json) -> Self!:
+        match j:
+            case Int(v): Ok(v)
+            case _: _expected(tr("an integer", "整数"), j)
+impl ToJson for float:
+    # JSON 没有无穷大和 NaN
+    fn write_json(self, mut w: JsonWriter): if self.is_finite(): w.number(self) else: w.raw("null")
+impl FromJson for float:
+    fn from_json(j: Json) -> Self!:
+        match j:
+            case Float(v): Ok(v)
+            case Int(v): Ok(float(v))
+            case _: _expected(tr("a number", "数字"), j)
+impl ToJson for str:
+    fn write_json(self, mut w: JsonWriter): w.text(self)
+impl FromJson for str:
+    fn from_json(j: Json) -> Self!:
+        match j:
+            case Text(v): Ok(v.copy())
+            case _: _expected(tr("text", "文本"), j)
+impl ToJson for char:
+    fn write_json(self, mut w: JsonWriter): w.text(str(self))
+impl[T: ToJson] ToJson for T?:
+    fn write_json(self, mut w: JsonWriter):
+        match self:
+            case Some(v): v.write_json(mut w)
+            case None: w.raw("null")
+impl[T: FromJson] FromJson for T?:
+    fn from_json(j: Json) -> Self!: if j.is_null(): Ok(None) else: Ok(Some(T.from_json(j)?))
+    fn from_missing(name: str) -> Self!: Ok(None)
+impl[T: ToJson] ToJson for List[T]:
+    fn write_json(self, mut w: JsonWriter):
+        w.begin_list()
+        for x in self:
+            w.item()
+            x.write_json(mut w)
+        w.end_list()
+impl[T: FromJson] FromJson for List[T]:
+    fn from_json(j: Json) -> Self!:
+        let Some(v) = j.as_list() else: return _expected(tr("a list", "列表"), j)
+        var out = List[T].with_capacity(v.len())
+        for i, x in v.iter().enumerate(): out.push(T.from_json(x).context(tr(f"item {i}", f"第 {i} 项"))?)
+        Ok(out)
+impl[V: ToJson] ToJson for Map[str, V]:
+    fn write_json(self, mut w: JsonWriter):
+        w.begin_object()
+        for k, v in self: w.field(k, v)
+        w.end_object()
+impl[V: FromJson] FromJson for Map[str, V]:
+    fn from_json(j: Json) -> Self!:
+        let Some(m) = j.as_object() else: return _expected(tr("an object", "对象"), j)
+        var out = Map[str, V].with_capacity(m.len())
+        for k, v in m: out[k.copy()] = V.from_json(v).context(tr(f"field `{k}`", f"字段 `{k}`"))?
+        Ok(out)
+impl[T: ToJson] ToJson for Box[T]:
+    fn write_json(self, mut w: JsonWriter): (*self).write_json(mut w)
+impl[T: FromJson] FromJson for Box[T]:
+    fn from_json(j: Json) -> Self!: Ok(Box(T.from_json(j)?))
+impl[T: ToJson] ToJson for ref T:
+    fn write_json(self, mut w: JsonWriter): self.write_json(mut w)
+impl[A: ToJson, B: ToJson] ToJson for (A, B):
+    fn write_json(self, mut w: JsonWriter):
+        w.begin_list()
+        w.item()
+        self.0.write_json(mut w)
+        w.item()
+        self.1.write_json(mut w)
+        w.end_list()
+impl[A: FromJson, B: FromJson] FromJson for (A, B):
+    fn from_json(j: Json) -> Self!:
+        match j.as_list():
+            case Some(v) if v.len() == 2: Ok((A.from_json(v[0])?, B.from_json(v[1])?))
+            case _: _expected(tr("a list with two items", "两个元素的列表"), j)

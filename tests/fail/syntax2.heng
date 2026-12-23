@@ -1,0 +1,10 @@
+fn main():
+    var xs = [1]
+    xs.iter_mut().each(mut y => y += 1) # error: E0122
+    var Some(z) = Some(1) else: return # error: E0123
+    print(f"{if z > 1: 1 else: 2}") # error: E0124
+    let q: int? = None
+    if q is None: pass  # error: E0125
+    if q is not None and z > 0: pass  # error: E0125
+    while q is Some(y): print(y)  # error: E0125
+    if q == None: print("后面的照常检查", nowhere)  # error: E0230

@@ -1,0 +1,432 @@
+## Hash maps and sets. They iterate in insertion order, so the output is always deterministic.
+## zh: 哈希映射与集合。遍历顺序就是插入顺序，所以输出总是确定的。
+
+struct _Entry[K, V]:
+    key: K
+    value: V
+    ## 0 means deleted; the highest bit of every other value is 1
+    ## zh: 0 表示已删除；其他值的最高位总是 1
+    hash: u64
+
+## Maps keys to values. `{"a": 1}` creates one, `m[k]` reads (and panics when the key is missing), `m.get(k)` returns an optional value.
+## zh: 键值映射。`{"a": 1}` 创建，`m[k]` 读取（没有则 panic），`m.get(k)` 返回可选值。
+@nonnull
+struct Map[K: Hash, V]:
+    ## Index table with open addressing: the high 32 bits are the hash, the low 32 bits the entry number + 1; 0 is empty, low bits all 1 is deleted
+    ## zh: 开放寻址的索引表：高 32 位是哈希，低 32 位是条目序号 + 1；0 为空，低位全 1 为已删除
+    _tab: ptr[u64]
+    _mask: int
+    ## The entries, packed in insertion order
+    ## zh: 条目按插入顺序紧密排列
+    _ents: ptr[_Entry[K, V]]
+    _used: int
+    _cap: int
+    _len: int
+
+    fn new() -> Self: Self(ptr[u64].dangling(), -1, ptr[_Entry[K, V]].dangling(), 0, 0, 0)
+    fn with_capacity(n: int) -> Self:
+        var m = Map[K, V]()
+        if n > 0: m._rebuild(n)
+        m
+    fn len(self) -> int: self._len
+    fn is_empty(self) -> bool: self._len == 0
+
+    ## The number of the entry with this key, or -1
+    ## zh: 找到键所在的条目序号，没有则为 -1
+    fn _find(self, k: K, h: u64) -> int:
+        if self._len == 0: return -1
+        let tag = h >> 32
+        var i = (h as int) & self._mask
+        unsafe:
+            while true:
+                let e = (self._tab + i).read()
+                if e == 0: return -1
+                if e >> 32 == tag:
+                    let at = (e & 0xFFFFFFFF) as int
+                    if at != 0xFFFFFFFF and (self._ents + (at -% 1)).get().key == k: return at -% 1
+                i = (i +% 1) & self._mask
+            -1
+    ## Reallocates and compacts, with room for at least n entries
+    ## zh: 重新分配并压紧，至少能放 n 个条目
+    fn _rebuild(mut self, n: int):
+        var size = 8
+        while size * 3 // 4 < n: size *= 2
+        let cap = size * 3 // 4
+        if cap > 0xFFFFFFF0: panic(tr("Map is too large", "Map 太大了"))
+        unsafe:
+            let tab = alloc[u64](size)
+            zero_mem(tab, size)
+            let ents = alloc[_Entry[K, V]](cap)
+            let mask = size - 1
+            var w = 0
+            for r in 0..self._used:
+                let src = self._ents + r
+                let h = src.get().hash
+                if h == 0: continue
+                copy_mem(ents + w, src, 1)
+                var i = (h as int) & mask
+                while (tab + i).read() != 0: i = (i +% 1) & mask
+                (tab + i).write(h >> 32 << 32 | (w +% 1) as u64)
+                w +%= 1
+            if self._cap > 0:
+                dealloc(self._tab)
+                dealloc(self._ents)
+            self._tab = tab
+            self._mask = mask
+            self._ents = ents
+            self._cap = cap
+            self._used = w
+    ## Appends a key that is known to be new; returns the number of its entry
+    ## zh: 追加一个确定不存在的键，返回条目序号
+    fn _append(mut self, own k: K, own v: V, h: u64) -> int:
+        if self._used >= self._cap: self._rebuild(if self._len * 2 > 6: self._len * 2 else: 6)
+        let at = self._used
+        unsafe:
+            (self._ents + at).write(_Entry(k, v, h))
+            var i = (h as int) & self._mask
+            while (self._tab + i).read() != 0: i = (i +% 1) & self._mask
+            (self._tab + i).write(h >> 32 << 32 | (at +% 1) as u64)
+        self._used = at +% 1
+        self._len +%= 1
+        at
+
+    ## The value of a key; panics when the key is missing
+    ## zh: 键对应的值；没有这个键时 panic
+    @track_caller
+    fn at(self, k: K) -> ref V:
+        let i = self._find(k, _hash_of(k))
+        if i < 0: _key_panic(k)
+        unsafe: (self._ents + i).get().value
+    @track_caller
+    fn at_mut(mut self, k: K) -> mut V:
+        let i = self._find(k, _hash_of(k))
+        if i < 0: _key_panic(k)
+        unsafe: (self._ents + i).get_mut().value
+    ## `m[k] = v`
+    ## zh: `m[k] = v`
+    fn set_at(mut self, own k: K, own v: V): _ = self.insert(k, v)
+    ## Puts in a key and value; returns the value it replaces
+    ## zh: 放入键值，返回被替换的旧值
+    fn insert(mut self, own k: K, own v: V) -> V?:
+        let h = _hash_of(k)
+        let i = self._find(k, h)
+        if i < 0:
+            _ = self._append(k, v, h)
+            return None
+        unsafe:
+            let p = addr_of(mut (self._ents + i).get_mut().value)
+            let old = p.read()
+            p.write(v)
+            Some(old)
+    ## The value of a key, or None. Often used with `??`: `m.get(k) ?? 0`
+    ## zh: 键对应的值；没有则返回 None。常配合 `??`：`m.get(k) ?? 0`
+    fn get(self, k: K) -> ref(self) V?:
+        let i = self._find(k, _hash_of(k))
+        if i < 0: None else: Some(unsafe: (self._ents + i).get().value)
+    fn get_mut(mut self, k: K) -> mut(self) V?:
+        let i = self._find(k, _hash_of(k))
+        if i < 0: None else: Some(mut (unsafe: (self._ents + i).get_mut().value))
+    ## The value of a key, putting in `init` first when it is missing. For counting: `m.entry(w, 0) += 1`
+    ## zh: 取得键对应的值；没有就先放入 `init`。计数：`m.entry(w, 0) += 1`
+    fn entry(mut self, own k: K, own init: V) -> mut V:
+        let h = _hash_of(k)
+        var i = self._find(k, h)
+        if i < 0: i = self._append(k, init, h)
+        unsafe: (self._ents + i).get_mut().value
+    ## Like `entry`, but computes the initial value only when needed: `groups.entry_with(k, () => []).push(x)`
+    ## zh: 与 `entry` 相同，但只在需要时才计算初值：`groups.entry_with(k, () => []).push(x)`
+    @once
+    fn entry_with(mut self, own k: K, init: fn() -> V) -> mut(self) V:
+        let h = _hash_of(k)
+        var i = self._find(k, h)
+        if i < 0: i = self._append(k, init(), h)
+        unsafe: (self._ents + i).get_mut().value
+    fn contains(self, k: K) -> bool: self._find(k, _hash_of(k)) >= 0
+    ## Removes a key and returns its value
+    ## zh: 删除键，返回它的值
+    fn remove(mut self, k: K) -> V?:
+        let h = _hash_of(k)
+        let at = self._find(k, h)
+        if at < 0: return None
+        unsafe:
+            var i = (h as int) & self._mask
+            while ((self._tab + i).read() & 0xFFFFFFFF) as int != at +% 1: i = (i +% 1) & self._mask
+            (self._tab + i).write(0xFFFFFFFF)
+            let e = mut (self._ents + at).get_mut()
+            e.hash = 0
+            drop_at(addr_of(mut e.key))
+            let v = addr_of(mut e.value).read()
+            self._len -%= 1
+            Some(v)
+    fn clear(mut self):
+        let old = replace(mut self, Map[K, V]())
+        _ = old
+    ## Keeps only the entries that satisfy a condition
+    ## zh: 只保留满足条件的条目
+    fn retain(mut self, keep: fn(K, V) -> bool):
+        for r in 0..self._used:
+            unsafe:
+                let e = mut (self._ents + r).get_mut()
+                if e.hash == 0 or keep(e.key, e.value): continue
+                let h = e.hash
+                var i = (h as int) & self._mask
+                while ((self._tab + i).read() & 0xFFFFFFFF) as int != r +% 1: i = (i +% 1) & self._mask
+                (self._tab + i).write(0xFFFFFFFF)
+                e.hash = 0
+                drop_at(addr_of(mut e.key))
+                drop_at(addr_of(mut e.value))
+                self._len -%= 1
+
+    ## Iterates over (key, value): `for k, v in m:`
+    ## zh: 遍历 (键, 值)：`for k, v in m:`
+    fn iter(self) -> MapEntries[K, V]: MapEntries[K, V]._new(self._ents, self._used, self._len)
+    ## Lets you modify the values while iterating: `for k, v in mut m:`
+    ## zh: 遍历时可以修改值：`for k, v in mut m:`
+    fn iter_mut(mut self) -> MapEntriesMut[K, V]: MapEntriesMut[K, V]._new(self._ents, self._used)
+    fn into_iter(own self) -> MapIntoIter[K, V]:
+        let it = MapIntoIter[K, V]._new(self._ents, self._used, self._cap)
+        if self._cap > 0: unsafe: dealloc(self._tab)
+        forget(self)
+        it
+    fn keys(self) -> MapKeys[K, V]: MapKeys[K, V]._new(self._ents, self._used, self._len)
+    fn values(self) -> MapValues[K, V]: MapValues[K, V]._new(self._ents, self._used, self._len)
+    fn values_mut(mut self) -> MapValuesMut[K, V]: MapValuesMut[K, V]._new(self._ents, self._used)
+    ## Adds all entries of another map, whose values win for keys in both
+    ## zh: 加入另一个映射的全部条目，重复的键以后者为准
+    fn extend(mut self, own other: Map[K, V]):
+        for k, v in own other: self.set_at(k, v)
+
+fn _hash_of[K: Hash](k: K) -> u64:
+    var h = Hasher()
+    k.hash(mut h)
+    h.finish() | 0x8000000000000000
+@track_caller
+fn _key_panic[K](k: K) -> never:
+    _ = k
+    panic(tr("key not found in Map", "Map 中没有这个键"))
+impl[K: Hash, V] Drop for Map[K, V]:
+    fn drop(mut self):
+        if self._cap == 0: return
+        unsafe:
+            if needs_drop[K]() or needs_drop[V]():
+                for i in 0..self._used:
+                    let e = mut (self._ents + i).get_mut()
+                    if e.hash != 0:
+                        drop_at(addr_of(mut e.key))
+                        drop_at(addr_of(mut e.value))
+            dealloc(self._tab)
+            dealloc(self._ents)
+impl[K: Hash + Copy, V: Copy] Copy for Map[K, V]:
+    fn copy(self) -> Self:
+        var m = Map[K, V].with_capacity(self._len)
+        for k, v in self: _ = m._append(k.copy(), v.copy(), _hash_of(k))
+        m
+impl[K: Hash + Show, V: Show] Show for Map[K, V]:
+    fn show(self, mut f: Formatter):
+        f.write("{")
+        var first = true
+        for k, v in self:
+            if not first: f.write(", ")
+            first = false
+            f.nested(k)
+            f.write(": ")
+            f.nested(v)
+        f.write("}")
+impl[K: Hash, V: Eq] Eq for Map[K, V]:
+    fn eq(self, other: Self) -> bool:
+        if self._len != other._len: return false
+        for k, v in self:
+            if let Some(w) = other.get(k): if v == w: continue
+            return false
+        true
+
+@view
+@unique
+struct MapEntries[K: Hash, V]:
+    _p: ptr[_Entry[K, V]]
+    _n: int
+    _left: int
+    fn _new(p: ptr[_Entry[K, V]], n: int, left: int) -> Self: Self(p, n, left)
+    fn _step(mut self) -> ptr[_Entry[K, V]]?:
+        while self._n > 0:
+            let p = self._p
+            self._p = p + 1
+            self._n -%= 1
+            if unsafe: p.get().hash != 0: return Some(p)
+        None
+# 朴素的键和值直接给出值，其他的给出借用。几个实现都适用时，编译器取最前面的
+impl[K: Hash + Plain, V: Plain] Iterator[(K, V)] for MapEntries[K, V]:
+    fn next(mut self) -> (K, V)?: if let Some(p) = self._step(): unsafe: Some((p.get().key, p.get().value)) else: None
+    fn size_hint(self) -> int: self._left
+impl[K: Hash + Plain, V] Iterator[(K, ref V)] for MapEntries[K, V]:
+    fn next(mut self) -> (K, ref V)?: if let Some(p) = self._step(): unsafe: Some((p.get().key, ref p.get().value)) else: None
+    fn size_hint(self) -> int: self._left
+impl[K: Hash, V: Plain] Iterator[(ref K, V)] for MapEntries[K, V]:
+    fn next(mut self) -> (ref K, V)?: if let Some(p) = self._step(): unsafe: Some((ref p.get().key, p.get().value)) else: None
+    fn size_hint(self) -> int: self._left
+impl[K: Hash, V] Iterator[(ref K, ref V)] for MapEntries[K, V]:
+    fn next(mut self) -> (ref K, ref V)?: if let Some(p) = self._step(): unsafe: Some((ref p.get().key, ref p.get().value)) else: None
+    fn size_hint(self) -> int: self._left
+@view
+@unique
+struct MapEntriesMut[K: Hash, V]:
+    _p: ptr[_Entry[K, V]]
+    _n: int
+    fn _new(p: ptr[_Entry[K, V]], n: int) -> Self: Self(p, n)
+    fn _step(mut self) -> ptr[_Entry[K, V]]?:
+        while self._n > 0:
+            let p = self._p
+            self._p = p + 1
+            self._n -%= 1
+            if unsafe: p.get().hash != 0: return Some(p)
+        None
+impl[K: Hash + Plain, V] Iterator[(K, mut V)] for MapEntriesMut[K, V]:
+    fn next(mut self) -> (K, mut V)?: if let Some(p) = self._step(): unsafe: Some((p.get().key, mut p.get_mut().value)) else: None
+impl[K: Hash, V] Iterator[(ref K, mut V)] for MapEntriesMut[K, V]:
+    fn next(mut self) -> (ref K, mut V)?: if let Some(p) = self._step(): unsafe: Some((ref p.get().key, mut p.get_mut().value)) else: None
+struct MapIntoIter[K: Hash, V]:
+    _p: ptr[_Entry[K, V]]
+    _i: int
+    _n: int
+    _cap: int
+    fn _new(p: ptr[_Entry[K, V]], n: int, cap: int) -> Self: Self(p, 0, n, cap)
+impl[K: Hash, V] Iterator[(K, V)] for MapIntoIter[K, V]:
+    fn next(mut self) -> (K, V)?:
+        while self._i < self._n:
+            let p = self._p + self._i
+            self._i +%= 1
+            unsafe:
+                if p.get().hash != 0:
+                    let e = p.read()
+                    return Some((e.key, e.value))
+        None
+impl[K: Hash, V] Drop for MapIntoIter[K, V]:
+    fn drop(mut self):
+        while self.next().is_some(): pass
+        if self._cap > 0: unsafe: dealloc(self._p)
+@unique
+struct MapKeys[K: Hash, V]:
+    _it: MapEntries[K, V]
+    fn _new(p: ptr[_Entry[K, V]], n: int, left: int) -> Self: Self(MapEntries[K, V]._new(p, n, left))
+impl[K: Hash + Plain, V] Iterator[K] for MapKeys[K, V]:
+    fn next(mut self) -> K?: if let Some(p) = self._it._step(): Some(unsafe: p.get().key) else: None
+    fn size_hint(self) -> int: self._it._left
+impl[K: Hash, V] Iterator[ref K] for MapKeys[K, V]:
+    fn next(mut self) -> ref K?: if let Some(p) = self._it._step(): Some(unsafe: ref p.get().key) else: None
+    fn size_hint(self) -> int: self._it._left
+@unique
+struct MapValues[K: Hash, V]:
+    _it: MapEntries[K, V]
+    fn _new(p: ptr[_Entry[K, V]], n: int, left: int) -> Self: Self(MapEntries[K, V]._new(p, n, left))
+impl[K: Hash, V: Plain] Iterator[V] for MapValues[K, V]:
+    fn next(mut self) -> V?: if let Some(p) = self._it._step(): Some(unsafe: p.get().value) else: None
+    fn size_hint(self) -> int: self._it._left
+impl[K: Hash, V] Iterator[ref V] for MapValues[K, V]:
+    fn next(mut self) -> ref V?: if let Some(p) = self._it._step(): Some(unsafe: ref p.get().value) else: None
+    fn size_hint(self) -> int: self._it._left
+@unique
+struct MapValuesMut[K: Hash, V]:
+    _it: MapEntriesMut[K, V]
+    fn _new(p: ptr[_Entry[K, V]], n: int) -> Self: Self(MapEntriesMut[K, V]._new(p, n))
+impl[K: Hash, V] Iterator[mut V] for MapValuesMut[K, V]:
+    fn next(mut self) -> mut V?: if let Some(p) = self._it._step(): Some(unsafe: mut p.get_mut().value) else: None
+
+# ---------------------------------------------------------------- Set
+
+## A set of distinct elements that iterates in insertion order. `{1, 2, 3}` creates one.
+## zh: 不重复元素的集合，遍历顺序是加入的顺序。`{1, 2, 3}` 创建。
+struct Set[T: Hash]:
+    _m: Map[T, ()]
+
+    fn new() -> Self: Self(Map[T, ()]())
+    fn len(self) -> int: self._m._len
+    fn is_empty(self) -> bool: self._m._len == 0
+    fn contains(self, x: T) -> bool: self._m.contains(x)
+    ## Adds an element; returns true only when it was not there before
+    ## zh: 加入元素；原本没有才返回 true
+    fn add(mut self, own x: T) -> bool: self._m.insert(x, ()).is_none()
+    ## Removes an element; returns true only when it was there
+    ## zh: 删除元素；原本有才返回 true
+    fn remove(mut self, x: T) -> bool: self._m.remove(x).is_some()
+    fn clear(mut self): self._m.clear()
+    fn iter(self) -> MapKeys[T, ()]: self._m.keys()
+    fn into_iter(own self) -> SetIntoIter[T]: SetIntoIter[T]._new(self._m.into_iter())
+    fn is_subset(self, other: Set[T]) -> bool:
+        for x in self: if not other.contains(x): return false
+        true
+struct SetIntoIter[T: Hash]:
+    _it: MapIntoIter[T, ()]
+    fn _new(own it: MapIntoIter[T, ()]) -> Self: Self(it)
+impl[T: Hash] Iterator[T] for SetIntoIter[T]:
+    fn next(mut self) -> T?: if let Some((k, _)) = self._it.next(): Some(k) else: None
+impl[T: Hash + Copy] Set[T]:
+    ## Union `a | b`, intersection `a & b` and difference `a - b` also work as operators
+    ## zh: 并集 `a | b`、交集 `a & b`、差集 `a - b` 也可以用运算符
+    fn union(self, other: Set[T]) -> Set[T]:
+        var r = self.copy()
+        for x in other: if not r.contains(x): _ = r.add(x.copy())
+        r
+    fn intersect(self, other: Set[T]) -> Set[T]:
+        var r = Set[T]()
+        for x in self: if other.contains(x): _ = r.add(x.copy())
+        r
+    fn difference(self, other: Set[T]) -> Set[T]:
+        var r = Set[T]()
+        for x in self: if not other.contains(x): _ = r.add(x.copy())
+        r
+impl[T: Hash + Copy] BitOr for Set[T]:
+    fn bitor(self, other: Self) -> Self: self.union(other)
+impl[T: Hash + Copy] BitAnd for Set[T]:
+    fn bitand(self, other: Self) -> Self: self.intersect(other)
+impl[T: Hash + Copy] Sub for Set[T]:
+    fn sub(self, other: Self) -> Self: self.difference(other)
+impl[T: Hash + Show] Show for Set[T]:
+    fn show(self, mut f: Formatter):
+        if self.is_empty():
+            f.write("Set()")
+            return
+        f.write("{")
+        var first = true
+        for x in self:
+            if not first: f.write(", ")
+            first = false
+            f.nested(x)
+        f.write("}")
+impl[T: Hash] Eq for Set[T]:
+    fn eq(self, other: Self) -> bool: self.len() == other.len() and self.is_subset(other)
+
+# ---------------------------------------------------------------- 哈希
+
+extern fn rt_seed() -> u64
+
+## The state of a hash. The seed differs from run to run, so that nobody can construct collisions.
+## zh: 哈希状态。种子每次运行都不同，防止有人构造碰撞。
+struct Hasher:
+    _s: u64
+
+    fn new() -> Self: Self(unsafe: rt_seed())
+    ## Mixes in an integer
+    ## zh: 混入一个整数
+    fn int(mut self, x: u64):
+        let a = self._s ^ x
+        self._s = (a *% 0x9E3779B97F4A7C15) ^ mul_hi(a, 0x9E3779B97F4A7C15)
+    ## Mixes in some bytes
+    ## zh: 混入一段字节
+    fn bytes(mut self, s: str):
+        var (p, n) = (s._ptr, s._len)
+        var h = self._s ^ n as u64
+        unsafe:
+            while n >= 8:
+                h = _mix(h ^ read_unaligned(p))
+                p = p + 8
+                n -%= 8
+            if n >= 4:
+                let a: u32 = read_unaligned(p)
+                let b: u32 = read_unaligned(p + (n -% 4))
+                h = _mix(h ^ (a as u64 << 32 | b as u64))
+            elif n > 0:
+                let t = p.read() as u64 << 16 | (p + (n >> 1)).read() as u64 << 8 | (p + (n -% 1)).read() as u64
+                h = _mix(h ^ t)
+        self._s = _mix(h)
+    fn finish(self) -> u64: self._s
+fn _mix(a: u64) -> u64: (a *% 0xA0761D6478BD642F) ^ mul_hi(a, 0xA0761D6478BD642F)

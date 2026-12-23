@@ -1,0 +1,10 @@
+稳定
+不丢不重
+["apple", "banana", "date", "fig", "kiwi", "lemon", "lime", "pear", "plum"]
+["fig", "date", "kiwi", "lime", "pear", "plum", "apple", "lemon", "banana"]
+["plum", "pear", "lime", "lemon", "kiwi", "fig", "date", "banana", "apple"]
+[-1.0, 2.25, 3.5] [(1, 'z'), (2, 'a'), (2, 'b')]
+[]
+[("张三", 25), ("李四", 30), ("王五", 30)]
+[("李四", 30), ("王五", 30), ("张三", 25)]
+Some(("张三", 25)) Some(("王五", 30))

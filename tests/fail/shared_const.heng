@@ -1,0 +1,25 @@
+# 所有线程都能看到常量：里面不能有只能在一个线程里用的东西
+from std.thread import Mutex, Atomic
+
+trait Plain1:
+    fn name(self) -> str
+trait Safe(Send):
+    fn name(self) -> str
+struct A
+impl Plain1 for A:
+    fn name(self) -> str: "a"
+impl Safe for A:
+    fn name(self) -> str: "a"
+struct Counter:
+    n: Cell[int]
+
+const C1: Cell[int] = Cell(0)  # error: E0246
+const C2: Mutex[List[Shared[Cell[int]]]] = Mutex([])  # error: E0246
+const C3: Mutex[List[dyn Plain1]] = Mutex([])  # error: E0246
+const C4: Mutex[List[fn()]] = Mutex([])  # error: E0246
+const C5: Counter = Counter(Cell(1))  # error: E0246
+const C6: dyn Plain1 = A() as dyn Plain1  # error: E0246
+
+const OK1: Mutex[List[dyn Safe]] = Mutex([])
+const OK2: Atomic = Atomic(0)
+const OK3: Mutex[Map[str, int]] = Mutex({})

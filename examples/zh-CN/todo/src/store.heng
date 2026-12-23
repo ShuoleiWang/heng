@@ -1,0 +1,87 @@
+## 待办事项的数据与存盘。
+import std.fs
+import std.json
+from std.json import ToJson, FromJson
+
+enum Priority:
+    Low
+    Normal
+    High
+
+    fn parse(s: str) -> Priority!:
+        match s:
+            case "低" | "low": Ok(Priority.Low)
+            case "中" | "normal": Ok(Priority.Normal)
+            case "高" | "high": Ok(Priority.High)
+            case _: raise f"不认识的优先级 `{s}`，可以用 低 / 中 / 高"
+
+struct Task:
+    id: int
+    title: str
+    priority: Priority = Priority.Normal
+    done: bool = false
+    tags: List[str] = []
+
+# 不写方法体：按字段自动实现
+impl ToJson for Priority
+impl FromJson for Priority
+impl ToJson for Task
+impl FromJson for Task
+
+struct Store:
+    tasks: List[Task] = []
+
+    ## 文件不存在时是一张空清单；内容坏了则是错误，不会悄悄丢掉数据
+    fn load(path: str) -> Store!:
+        if not fs.exists(path): return Ok(Store())
+        let text = fs.read(path)?
+        let tasks = json.decode[List[Task]](text).context(f"读取 {path}")?
+        Ok(Store(tasks))
+
+    ## 先写临时文件再改名：写到一半断电也不会毁掉原来的清单
+    fn save(self, path: str) -> ()!:
+        let tmp = path + ".tmp"
+        fs.write(tmp, json.encode_pretty(self.tasks) + "\n")?
+        fs.rename(tmp, path)
+
+    ## 添加一项，返回它的编号
+    fn add(mut self, own title: str, priority: Priority, own tags: List[str]) -> int:
+        let id = (self.tasks.iter().map(t => t.id).max() ?? 0) + 1
+        self.tasks.push(Task(id, title, priority, tags=tags))
+        id
+
+    fn finish(mut self, id: int) -> ()!:
+        let t = mut self._find(id)?
+        if t.done: raise f"第 {id} 项已经完成了"
+        t.done = true
+
+    fn remove(mut self, id: int) -> Task!:
+        let i = self.tasks.iter().position(t => t.id == id) ?? raise f"没有编号为 {id} 的事项"
+        Ok(self.tasks.remove(i))
+
+    ## 未完成的在前，优先级高的在前，其余按编号
+    fn sorted(self) -> List[ref Task]:
+        var v = self.tasks.iter().collect()
+        v.sort_by(t => (t.done, -(t.priority as int), t.id))
+        v
+
+    fn _find(mut self, id: int) -> mut Task!:
+        for t in mut self.tasks:
+            if t.id == id: return Ok(mut t)
+        raise f"没有编号为 {id} 的事项"
+
+test "编号递增，删除后不复用中间的编号":
+    var s = Store()
+    assert s.add("a", Priority.Low, []) == 1
+    assert s.add("b", Priority.High, []) == 2
+    s.remove(1)?
+    assert s.add("c", Priority.Normal, []) == 3
+    assert [t.title.copy() for t in s.sorted()] == ["b", "c"]
+
+test "完成":
+    var s = Store()
+    s.add("a", Priority.Low, [])
+    s.finish(1)?
+    assert s.tasks[0].done
+    assert str(s.finish(1).unwrap_err()) == "第 1 项已经完成了"
+    assert str(s.finish(9).unwrap_err()) == "没有编号为 9 的事项"

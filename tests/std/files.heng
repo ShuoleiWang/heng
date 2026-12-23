@@ -1,0 +1,144 @@
+import std.fs
+import std.path
+import std.io
+import std.os
+import std.thread
+import std.time
+
+test "写、追加、读":
+    let d = fs.make_temp_dir()?
+    let f = path.join(d, "x.txt")
+    fs.write(f, "hello\nworld\n")?
+    fs.append(f, "more")?
+    assert fs.read(f)? == "hello\nworld\nmore"
+    assert fs.read_lines(f)? == ["hello", "world", "more"]
+    let i = fs.info(f)?
+    assert i.size == 16
+    fs.remove_all(d)?
+    assert not fs.exists(d)
+
+test "目录树":
+    let d = fs.make_temp_dir()?
+    fs.make_dirs(path.join(d, "a/b/c"))?
+    fs.write(path.join(d, "a/x.txt"), "1")?
+    fs.copy(path.join(d, "a/x.txt"), path.join(d, "a/b/y.md"))?
+    fs.rename(path.join(d, "a/b/y.md"), path.join(d, "a/b/c/z.md"))?
+    let all = [p[d.len()..].copy() for p in fs.walk(d)?]
+    assert all.contains("/a/b/c/z.md") and all.contains("/a/x.txt") and not all.contains("/a/b/y.md")
+    assert fs.list_dir(path.join(d, "a"))? == ["b", "x.txt"]
+    assert fs.is_dir(d) and not fs.is_file(d)
+    fs.remove_all(d)?
+
+test "出错时说明是哪个文件":
+    let Err(e) = fs.read("/nope/x") else: panic("should fail")
+    assert str(e).contains("/nope/x")
+
+test "路径":
+    assert path.name("a/b.tar.gz") == "b.tar.gz"
+    assert path.parent("a/b.txt") == "a"
+    assert path.extension("a/b.tar.gz") == "gz"
+    assert path.stem("x/y.txt") == "y"
+    assert path.normalize("a//b/../c/./d") == "a/c/d"
+    assert path.normalize("/../x") == "/x"
+    assert path.with_extension("a/b.txt", "md") == "a/b.md"
+    assert path.join("a", "/abs") == "/abs"
+
+test "环境变量":
+    os.set_env("HENG_TEST_VAR", "值")
+    assert os.env("HENG_TEST_VAR") == Some("值".copy())
+    os.unset_env("HENG_TEST_VAR")
+    assert os.env("HENG_TEST_VAR") == None
+
+test "读取器：逐行、定长、读到末尾混着用":
+    let d = fs.make_temp_dir()?
+    let f = path.join(d, "x")
+    fs.write(f, "第一行\r\n第二行\n\n最后")?
+    var r = fs.open(f)?
+    assert r.read_line()? == Some("第一行") and r.read_exact(3)? == "第".bytes()
+    assert r.read(100)?.len() == 14 and r.read(100)?.is_empty() and r.read_line()? == None
+    assert fs.open(f)?.lines().collect() == ["第一行", "第二行", "", "最后"]
+    var r = fs.open(f)?
+    let Err(e) = r.read_exact(1000) else: panic("内容不够长")
+    assert str(e).contains(f)
+    var r = fs.open(f)?
+    _ = r.read_line()?
+    assert r.read_all()? == "第二行\n\n最后" and r.read_all()? == ""
+    # 比缓冲区长得多的行
+    let long = "甲乙".repeat(50000)
+    fs.write(f, f"{long}\n{long}")?
+    assert [l.len() for l in fs.open(f)?.lines()] == [300000, 300000] and fs.read_lines(f)?[1] == long
+    fs.remove_all(d)?
+
+test "写入器":
+    let d = fs.make_temp_dir("写入")?
+    let f = path.join(d, "x")
+    if true:
+        var w = fs.create(f)?
+        w.write("a")?
+        w.write_line("b")?
+        w.write_bytes([0, 255, 10])?
+        assert fs.info(f)?.size == 0
+        w.flush()?
+        assert fs.info(f)?.size == 6
+        w.write("离开作用域时写完")?
+    assert fs.read_bytes(f)? == "ab\n".bytes() + [0_u8, 255, 10] + "离开作用域时写完".bytes()
+    assert fs.read(f).is_err()
+    var w = fs.open_append(f)?
+    w.write("!")?
+    w.close()?
+    assert fs.read_bytes(f)?.last() == Some(33)
+    assert fs.create_new(f).is_err() and fs.create_new(path.join(d, "y")).is_ok()
+    # 长短交错地写，次序不变
+    var w = fs.create(f)?
+    var want: List[u8] = []
+    for i in 0..60:
+        let part = List[u8].filled(i * 3001 % 90000, i as u8)
+        w.write_bytes(part)?
+        want.append(part)
+    w.close()?
+    assert fs.read_bytes(f)? == want
+    fs.write_bytes(f, [])?
+    assert fs.read(f)? == "" and fs.read_lines(f)?.is_empty()
+    # 磁盘写满时 close 会说出来
+    var w = fs.create("/dev/full")?
+    w.write("x")?
+    assert w.close().is_err()
+    fs.remove_all(d)?
+
+test "目录与信息":
+    let d = fs.make_temp_dir()?
+    assert d.starts_with(fs.temp_dir()) and fs.list_dir(d)? == []
+    let sub = path.join(d, "子目录")
+    fs.make_dir(sub)?
+    assert fs.make_dir(sub).is_err() and fs.make_dir(path.join(d, "a/b")).is_err() and fs.make_dirs(sub).is_ok()
+    let i = fs.info(sub)?
+    assert i.kind == fs.Kind.Dir and fs.info(path.join(d, "无")).is_err() and i.mode & 0x1C0 == 0x1C0
+    assert (time.now().since(i.modified)).seconds() < 60.0
+    fs.write(path.join(sub, "x"), "")?
+    assert fs.remove(sub).is_err() and fs.is_file(path.join(sub, "x")) and fs.info(path.join(sub, "x"))?.kind == fs.Kind.File
+    fs.remove(path.join(sub, "x"))?
+    fs.remove(sub)?
+    assert not fs.exists(sub) and fs.remove(sub).is_err() and fs.remove_all(sub).is_ok()
+    fs.remove_all(d)?
+
+test "当前目录与程序信息":
+    let old = os.cwd()?
+    let d = fs.make_temp_dir()?
+    os.set_cwd(d)?
+    fs.write("相对.txt", "x")?
+    assert fs.exists(path.join(d, "相对.txt")) and path.absolute("a/../相对.txt")? == path.join(path.normalize(os.cwd()?), "相对.txt") and path.absolute("/a/./b")? == "/a/b"
+    os.set_cwd(old)?
+    fs.remove_all(d)?
+    assert os.set_cwd(d).is_err() and os.cwd()? == old and path.is_absolute(old) and not path.is_absolute("a")
+    assert os.pid() > 0 and os.cpu_count() >= 1 and not os.program().is_empty() and thread.cpu_count() == os.cpu_count()
+
+test "系统错误":
+    assert fs.open("/无/此").is_err() and os.errno() == 2 and str(os.last_error("打开")).starts_with("打开") and not os.error_text(2).is_empty() and os.error_text(2) != os.error_text(13)
+    # 文本里的 0 字节会让 C 函数提前截断，所以拒绝
+    assert fs.read("/etc/passwd\0.txt").is_err()
+
+test "路径：边界情况":
+    for (p, parent, name, stem, ext) in [("/", "/", "", "", ""), ("a", ".", "a", "a", ""), ("/a", "/", "a", "a", ""), ("a/", ".", "a", "a", ""), (".bashrc", ".", ".bashrc", ".bashrc", ""), ("a/.x.y", "a", ".x.y", ".x", "y"), ("", ".", "", "", ""), ("a.b/c", "a.b", "c", "c", ""), ("x.", ".", "x.", "x.", "")]:
+        assert path.parent(p) == parent and path.name(p) == name and path.stem(p) == stem and path.extension(p) == ext, p
+    for (a, b) in [("", "."), (".", "."), ("..", ".."), ("a/..", "."), ("../a/../..", "../.."), ("/a/../..", "/"), ("a/b/", "a/b"), ("//a", "/a")]: assert path.normalize(a) == b, a
+    assert path.join("a/", "b") == "a/b" and path.join("", "b") == "b" and path.join("a", "") == "a" and path.with_extension("a", "txt") == "a.txt" and path.with_extension("a.txt", "") == "a"

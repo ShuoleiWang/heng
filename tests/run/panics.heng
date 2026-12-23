@@ -1,0 +1,4 @@
+fn idx(xs: List[int], i: int) -> int: xs[i]
+fn main():
+    print(idx([1, 2, 3], 2))
+    print(idx([1, 2, 3], 3))

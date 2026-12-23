@@ -1,0 +1,5 @@
+Some(4) Some((1, 2.5)) None Some(5)
+-1 4
+Some(2.5) None Some("x") None
+Some(5)
+坏了
